@@ -383,7 +383,7 @@ and is tested but does not fully meet the plan's wording.
 
 | Plan section | Capability | Status | Notes |
 |---|---|---|---|
-| §13.2 | Presigned POST → `complete-upload` two-step client protocol | **Partial** | Server-side quarantine → validate → promote is implemented and tested. There is no presigned policy or separate `complete-upload` endpoint; upload is one multipart request. |
+| §13.2 | Presigned POST → `complete-upload` two-step client protocol | **Partial** | Two-step flow implemented: `POST /documents/upload-session` → `PUT /uploads/{id}` → `POST /uploads/{id}/complete` (in-process session store, 15-min TTL), plus the one-shot multipart upload. Not a true storage-signed URL — bytes still pass through the API process; a production deployment would issue an S3 presigned POST and persist sessions in the DB. |
 | §13.4 | Idempotency key | **Partial** | `Idempotency-Key` honored for uploads (in-process cache); not durable across restarts. |
 | §12.1 | `artifact_type` DB enum | **Partial** | `CheckConstraint` over the 9 plan values; stored as `String(64)`. |
 | §12.2 | `rebuild-index` command | **Not applicable** | Derived index tables are deliberately omitted (ADR); the canonical artifact is the source of truth. |
@@ -395,8 +395,8 @@ and is tested but does not fully meet the plan's wording.
 | §16.2 | Public dataset integration (FUNSD/SROIE/…) | **Missing** | Not downloaded or integrated. |
 | §17.3 | seccomp / no-network / read-only rootfs for parsers | **Partial** | RLIMIT memory/CPU/wall-clock + hard kill + poison detection implemented; seccomp/network isolation is a deployment concern not enforced by code. |
 | §17.6 | TLS, encryption at rest, secret manager | **Missing** | Plaintext stack; secrets via env only. |
-| §19.2 | Prometheus-style `/metrics` endpoint | **Partial** | In-process counters + percentiles exist; no scrape endpoint. |
-| §19.3 | Distributed tracing wired | **Partial** | OpenTelemetry helper module exists; not verified in the request path. |
+| §19.2 | Prometheus-style `/metrics` endpoint | **Works** | `/metrics` mounted (Prometheus text format) + `MetricsMiddleware` records per-method request counts/latency; worker job counters and queue depth gauges exposed. |
+| §19.3 | Distributed tracing wired | **Partial** | `start_span`/`span_context` wired with a no-op fallback; spans are emitted only when OpenTelemetry is installed and a tracer is configured. |
 | §20 | RabbitMQ queue | **Deferred** | DB-backed queue for MVP (ADR-002); at-least-once + DLQ semantics implemented. |
 | §21 | NestJS control plane | **Replaced** | Python-first per §26.2; FastAPI control plane documented in ADRs. |
 | §25 | Release tags, CHANGELOG | **Missing** | Version `0.1.0` in `pyproject.toml`; no tags yet. |
