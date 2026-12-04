@@ -1,0 +1,67 @@
+{
+  "engine": "paddleocr",
+  "samples": [
+    {
+      "id": "synthetic-invoice-001",
+      "cer": 0.0712,
+      "wer": 0.3056,
+      "dur": 46.35
+    },
+    {
+      "id": "synthetic-invoice-002",
+      "cer": 0.0587,
+      "wer": 0.2468,
+      "dur": 43.27
+    },
+    {
+      "id": "synthetic-invoice-003",
+      "cer": 0.0597,
+      "wer": 0.2593,
+      "dur": 43.42
+    },
+    {
+      "id": "synthetic-invoice-004",
+      "cer": 0.0687,
+      "wer": 0.2927,
+      "dur": 39.15
+    },
+    {
+      "id": "synthetic-invoice-005",
+      "cer": 0.061,
+      "wer": 0.2597,
+      "dur": 38.53
+    },
+    {
+      "id": "synthetic-report-001",
+      "cer": 0.0914,
+      "wer": 0.375,
+      "dur": 35.22
+    },
+    {
+      "id": "synthetic-report-002",
+      "cer": 0.0683,
+      "wer": 0.325,
+      "dur": 34.03
+    },
+    {
+      "id": "synthetic-report-003",
+      "cer": 0.1198,
+      "wer": 0.4773,
+      "dur": 38.17
+    },
+    {
+      "id": "synthetic-report-004",
+      "cer": 0.0946,
+      "wer": 0.3958,
+      "dur": 34.79
+    },
+    {
+      "id": "synthetic-receipt-001",
+      "cer": 0.0856,
+      "wer": 0.4,
+      "dur": 33.2
+    }
+  ],
+  "mean_cer": 0.0779,
+  "mean_wer": 0.33372
+}

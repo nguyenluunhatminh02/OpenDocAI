@@ -256,6 +256,7 @@ def test_init_db_and_repository_roundtrip(monkeypatch):
                 mime_type="application/json",
                 size_bytes=2,
             )
+            session.flush()  # Ensure artifact is visible to the query below.
             arts = artifacts_for_run(session, run_id)
             assert len(arts) == 1
             assert arts[0].artifact_type == "canonical_document"

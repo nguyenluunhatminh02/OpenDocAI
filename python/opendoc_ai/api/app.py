@@ -46,6 +46,18 @@ try:
 except Exception:
     _AUTH_MIDDLEWARE = None
 
+try:
+    from opendoc_ai.api.ratelimit import install_rate_limiting
+    _INSTALL_RATE_LIMITING = install_rate_limiting
+except Exception:
+    _INSTALL_RATE_LIMITING = None
+
+try:
+    from opendoc_ai.api.audit import AuditMiddleware
+    _AUDIT_MIDDLEWARE = AuditMiddleware
+except Exception:
+    _AUDIT_MIDDLEWARE = None
+
 _IDEMPOTENCY_CACHE: dict[str, dict] = {}
 
 
@@ -64,6 +76,31 @@ if _SSE_ROUTER is not None:
 
 if _AUTH_MIDDLEWARE is not None and os.environ.get("OPENDOC_API_KEY", "").strip():
     app.add_middleware(_AUTH_MIDDLEWARE)
+
+# Rate limiting + storage quota are opt-in via OPENDOC_RATE_LIMIT_ENABLED so
+# tests and local single-user runs are unaffected by default.
+if _INSTALL_RATE_LIMITING is not None and os.environ.get("OPENDOC_RATE_LIMIT_ENABLED", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+):
+    try:
+        _INSTALL_RATE_LIMITING(app)
+    except Exception:
+        pass
+
+# Audit logging of download/export/delete actions (append-only table). Opt-out
+# via OPENDOC_AUDIT_ENABLED=false; enabled by default because it only records
+# identifiers, never document content.
+if _AUDIT_MIDDLEWARE is not None and os.environ.get("OPENDOC_AUDIT_ENABLED", "true").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+):
+    try:
+        app.add_middleware(_AUDIT_MIDDLEWARE)
+    except Exception:
+        pass
 
 
 def _store() -> LocalObjectStore:
@@ -148,14 +185,29 @@ async def upload_document(
         cached = _IDEMPOTENCY_CACHE[idempotency_key]
         return JSONResponse(status_code=202, content=cached)
 
+    store = _store()
+    doc_id = f"doc_{uuid.uuid4().hex[:16]}"
+    dv_id = f"dv_{uuid.uuid4().hex[:16]}"
+    run_id = f"run_{uuid.uuid4().hex[:16]}"
+    upload_id = f"upl_{uuid.uuid4().hex[:12]}"
+
+    # §13.2 quarantine flow: write to quarantine/ first, then validate and promote.
+    from opendoc_ai.storage.quarantine import generate_internal_key, promote_from_quarantine, QuarantineError
+
+    quarantine_key = generate_internal_key(workspace, upload_id, file.filename or "upload")
+    store.put(quarantine_key, data, content_type=file.content_type or "application/octet-stream")
+
     try:
-        info = validate_upload(
-            file.filename or "upload",
-            data,
+        promoted = promote_from_quarantine(
+            store,
+            quarantine_key,
+            workspace_id=workspace,
+            document_id=doc_id,
+            document_version_id=dv_id,
+            filename=file.filename or "upload",
             declared_mime=file.content_type,
             max_bytes=settings.max_upload_bytes,
             max_pages=settings.max_pages,
-            allowed_mime_types=settings.allowed_mime_types,
         )
     except ValidationError as exc:
         status = {
@@ -164,14 +216,13 @@ async def upload_document(
             "INVALID_FILE": 422,
             "PASSWORD_PROTECTED": 422,
             "PAGE_LIMIT_EXCEEDED": 422,
+            "DECOMPRESSION_BOMB": 413,
         }.get(exc.code, 422)
         return _error(status, exc.code, exc.message, request_id)
+    except QuarantineError as exc:
+        return _error(422, exc.code, exc.message, request_id)
 
-    store = _store()
-    doc_id = f"doc_{uuid.uuid4().hex[:16]}"
-    dv_id = f"dv_{uuid.uuid4().hex[:16]}"
-    run_id = f"run_{uuid.uuid4().hex[:16]}"
-    source_key = f"validated/{workspace}/{doc_id}/{dv_id}/source{info.extension}"
+    source_key = promoted.validated_key
 
     with get_session() as session:
         ws = ensure_workspace(session, workspace)
@@ -179,9 +230,9 @@ async def upload_document(
             id=doc_id,
             workspace_id=ws.id,
             display_name=file.filename or "upload",
-            mime_type=info.mime_type,
-            file_size_bytes=info.size_bytes,
-            sha256=info.sha256,
+            mime_type=promoted.mime_type,
+            file_size_bytes=promoted.size_bytes,
+            sha256=promoted.sha256,
             status="processing",
         )
         session.add(document)
@@ -190,8 +241,8 @@ async def upload_document(
             document_id=doc_id,
             version_number=1,
             source_object_key=source_key,
-            sha256=info.sha256,
-            page_count=info.page_count,
+            sha256=promoted.sha256,
+            page_count=promoted.page_count,
         )
         session.add(version)
         run = ProcessingRun(
@@ -202,11 +253,9 @@ async def upload_document(
             engine_name="pipeline",
             engine_version="0.1.0",
             status="queued",
-            total_pages=info.page_count,
+            total_pages=promoted.page_count,
         )
         session.add(run)
-
-    store.put(source_key, data, content_type=info.mime_type)
 
     result = {
         "processing_run_id": run_id,
