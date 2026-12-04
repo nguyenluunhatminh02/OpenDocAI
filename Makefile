@@ -109,7 +109,9 @@ compose-down:
 # ---------------------------------------------------------------------------
 benchmark:
 	@if ls benchmarks/configs/*.y*ml >/dev/null 2>&1; then \
-	  . .venv/bin/activate && PYTHONPATH=python python -m opendoc_ai.eval.runner; \
+	  . .venv/bin/activate && PYTHONPATH=python:benchmarks python benchmarks/runner.py \
+	    --config benchmarks/configs/ocr_vi.yaml \
+	    --manifest datasets/samples/manifest.json; \
 	else \
 	  echo "[benchmark] no benchmark configs yet — nothing to run"; \
 	fi

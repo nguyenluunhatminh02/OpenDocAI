@@ -1,0 +1,199 @@
+{
+  "schema_version": "1.0",
+  "name": "opendoc-synthetic-varied",
+  "description": "Twelve fictional PDFs covering multi-column, borderless/dense tables, header/footer, vi-en mixed and slightly skewed layouts. Contains no real personal data.",
+  "generator": "datasets/make_samples.py",
+  "samples": [
+    {
+      "id": "varied-multicol-001",
+      "path": "multicol_001.pdf",
+      "split": "test",
+      "license": "synthetic",
+      "source": "datasets/make_samples.py",
+      "document_type": "report",
+      "category": "multi_column",
+      "language": "vi",
+      "ground_truth_text": "BÁO CÁO THỊ TRƯỜNG NGÀNH CÔNG NGHỆ\nCông ty TNHH Mẫu Mê Linh — Tài liệu nội bộ\nNền kinh tế số duy trì tốc độ tăng trưởng ổn định trong quý.\nCác doanh nghiệp nhỏ chuyển đổi dần sang mô hình trực tuyến.\nDoanh thu thương mại điện tử tăng trưởng hai chữ số mỗi năm.\nXu hướng chính\nTăng cường hạ tầng dữ liệu vùng nông thôn\nMở rộng thanh toán số không tiền mặt\nHạ tầng băng thông rộng phủ sóng phần lớn khu vực đô thị.\nChi phí lưu trữ giảm tạo điều kiện cho doanh nghiệp vừa và nhỏ.\nRủi ro cần theo dõi\nBiến động tỷ giá ảnh hưởng chi phí nhập khẩu\nThiếu hụt nhân lực kỹ thuật cấp cao\nFictional synthetic document for testing only.",
+      "ground_truth_fields": {
+        "title": "BÁO CÁO THỊ TRƯỜNG NGÀNH CÔNG NGHỆ",
+        "columns": "2"
+      }
+    },
+    {
+      "id": "varied-multicol-002",
+      "path": "multicol_002.pdf",
+      "split": "test",
+      "license": "synthetic",
+      "source": "datasets/make_samples.py",
+      "document_type": "report",
+      "category": "multi_column",
+      "language": "en",
+      "ground_truth_text": "Quarterly Operations Review\nMeridian Logistics Ltd — Internal\nThroughput improved across all distribution hubs this quarter.\nAverage dwell time fell after the warehouse scheduling update.\nKey metrics\nOn-time dispatch rate 96 percent\nDamage claims down 12 percent year over year\nFleet utilisation reached 87 percent despite seasonal demand.\nEnergy consumption per pallet decreased slightly.\nNext steps\nPilot automated sorting line in Q4\nFictional synthetic document for testing only.",
+      "ground_truth_fields": {
+        "title": "Quarterly Operations Review",
+        "columns": "2"
+      }
+    },
+    {
+      "id": "varied-report-003",
+      "path": "report_003.pdf",
+      "split": "test",
+      "license": "synthetic",
+      "source": "datasets/make_samples.py",
+      "document_type": "report",
+      "category": "with_headers_footers",
+      "language": "vi",
+      "ground_truth_text": "Công ty TNHH Vệ Tinh Mẫu — Báo cáo vận hành\nBÁO CÁO VẬN HÀNH THÁNG 6\nTổng quan\nHoạt động vận hành ổn định trong tháng, không xảy ra sự cố nghiêm trọng.\nĐội kỹ thuật hoàn thành bảo trì định kỳ cho toàn bộ thiết bị trọng yếu.\nSố liệu nổi bật\nThời gian hoạt động trung bình: 99,2%\nSự cố kỹ thuật: 3 (mức nhẹ)\nSố phiếu hỗ trợ đã xử lý: 148\nKế hoạch tháng tới tập trung vào tối ưu quy trình ghi nhận sự cố.\nTrang 1/1 — Fictional synthetic document for testing only.\nTrang 1/1",
+      "ground_truth_fields": {
+        "title": "BÁO CÁO VẬN HÀNH THÁNG 6",
+        "downtime_percent": "99.2"
+      }
+    },
+    {
+      "id": "varied-contract-004",
+      "path": "contract_004.pdf",
+      "split": "test",
+      "license": "synthetic",
+      "source": "datasets/make_samples.py",
+      "document_type": "contract",
+      "category": "vi_en_mixed",
+      "language": "vi-en",
+      "ground_truth_text": "HỢP ĐỒNG THUÊ DỊCH VỤ / SERVICE AGREEMENT\nĐơn vị thuê: Công ty TNHH Mẫu Mê Linh / Client: Me Linh Sample Co., Ltd\nĐiều 1. Phạm vi công việc / Article 1. Scope\nBên A cung cấp dịch vụ tư vấn chuyển đổi số cho Bên B.\nParty A shall deliver digital transformation advisory services to Party B.\nĐiều 2. Thời hạn / Article 2. Term\nHợp đồng có hiệu lực từ ngày 01/07/2026 đến hết ngày 31/12/2026.\nThe Agreement is effective from July 1, 2026 until December 31, 2026.\nĐiều 3. Phí dịch vụ / Article 3. Fees\nTổng phí dịch vụ: 450.000.000 VND (bốn trăm năm mươi triệu đồng).\nTotal service fee: VND 450,000,000 (four hundred fifty million dong).\nHai bản có giá trị pháp lý như nhau / Both copies carry equal legal force.",
+      "ground_truth_fields": {
+        "title": "HỢP ĐỒNG THUÊ DỊCH VỤ / SERVICE AGREEMENT",
+        "effective_date": "2026-07-01",
+        "end_date": "2026-12-31",
+        "total_fee_vnd": "450000000"
+      }
+    },
+    {
+      "id": "varied-form-005",
+      "path": "form_005.pdf",
+      "split": "test",
+      "license": "synthetic",
+      "source": "datasets/make_samples.py",
+      "document_type": "form",
+      "category": "vi_en_mixed",
+      "language": "vi-en",
+      "ground_truth_text": "PHIẾU ĐĂNG KÝ DỊCH VỤ / SERVICE REGISTRATION FORM\nBộ phận tiếp nhận / Receiving desk — Số 12, Đường Mẫu, Hà Nội\nHọ và tên / Full name: Nguyễn Văn An\nNgày sinh / Date of birth: 15/03/1990\nSố điện thoại / Phone: 0900 000 123\nEmail: an.nguyen@mau.example\nĐịa chỉ / Address: 45 Đường Hoa, Quận Mẫu, TP. Mẫu\nLoại hình dịch vụ / Service type: Tư vấn số / Digital consulting\nThời gian mong muốn / Preferred schedule: Thứ Hai đến Thứ Sáu / Mon–Fri\nTôi xác nhận các thông tin trên là chính xác. / I confirm the information above is accurate.\nFictional synthetic document for testing only.",
+      "ground_truth_fields": {
+        "full_name": "Nguyễn Văn An",
+        "phone": "0900 000 123",
+        "email": "an.nguyen@mau.example"
+      }
+    },
+    {
+      "id": "varied-borderless-006",
+      "path": "borderless_006.pdf",
+      "split": "test",
+      "license": "synthetic",
+      "source": "datasets/make_samples.py",
+      "document_type": "report",
+      "category": "borderless_table",
+      "language": "vi",
+      "ground_truth_text": "BẢNG CHI PHÍ VẬN HÀNH KHÔNG VIỀN\nPhòng Kế toán — Mẫu nội bộ\nHạng mục          | Số lượng | Đơn giá   | Thành tiền\nĐiện năng         | 1200 kWh | 1.850     | 2.220.000\nNước sạch        | 85 m3    | 12.000    | 1.020.000\nVăn phòng phẩm   | 1 bộ     | 3.500.000 | 3.500.000\nBảo trì thiết bị  | 2 lần    | 1.250.000 | 2.500.000\nGhi chú: Đơn giá đã bao gồm thuế giá trị gia tăng theo quy định hiện hành.\nFictional synthetic document for testing only.",
+      "ground_truth_fields": {
+        "table_name": "chi_phi_van_hanh",
+        "currency": "VND",
+        "row_count": "4"
+      }
+    },
+    {
+      "id": "varied-table-007",
+      "path": "table_007.pdf",
+      "split": "test",
+      "license": "synthetic",
+      "source": "datasets/make_samples.py",
+      "document_type": "report",
+      "category": "dense_table",
+      "language": "vi",
+      "ground_truth_text": "BẢNG THEO DÕI TIẾN ĐỘ DỰ ÁN (DENSE)\nMã    | Hạng mục              | Bắt đầu    | Kết thúc    | Trạng thái | Tiến độ\nP-01 | Khảo sát hiện trạng    | 01/04/2026 | 15/04/2026  | Hoàn thành | 100%\nP-02 | Thiết kế giải pháp     | 16/04/2026 | 30/05/2026  | Hoàn thành | 100%\nP-03 | Phát triển lõi         | 01/05/2026 | 20/07/2026  | Đang chạy  | 72%\nP-04 | Tích hợp hệ thống      | 21/07/2026 | 15/09/2026  | Đang chạy  | 35%\nP-05 | Kiểm thử toàn diện    | 16/09/2026 | 10/10/2026  | Chưa bắt đầu | 0%\nP-06 | Đào tạo người dùng    | 11/10/2026 | 25/10/2026  | Chưa bắt đầu | 0%\nP-07 | Vận hành thử nghiệm   | 26/10/2026 | 15/11/2026  | Chưa bắt đầu | 0%\nP-08 | Bàn giao chính thức    | 16/11/2026 | 30/11/2026  | Chưa bắt đầu | 0%\nFictional synthetic document for testing only.",
+      "ground_truth_fields": {
+        "project_code": "P-01..P-08",
+        "row_count": "8"
+      }
+    },
+    {
+      "id": "varied-invoice-008",
+      "path": "invoice_008.pdf",
+      "split": "test",
+      "license": "synthetic",
+      "source": "datasets/make_samples.py",
+      "document_type": "invoice",
+      "category": "digital_pdf",
+      "language": "vi",
+      "ground_truth_text": "HÓA ĐƠN BÁN HÀNG\nCông ty TNHH Mẫu An Phú — MST 0100000001\nSố hóa đơn: HD-2026-0888\nNgày: 15/08/2026\nKhách hàng: Trường THCS Mẫu Lập\nMặt hàng            | Số lượng | Đơn giá    | Thành tiền\nGiấy in A4          | 30       | 65.000     | 1.950.000\nMực in đen          | 6        | 320.000    | 1.920.000\nBút xóa             | 24       | 12.000     | 288.000\nTạm tính: 4.158.000 VND\nThuế GTGT (10%): 415.800 VND\nTổng thanh toán: 4.573.800 VND\nFictional synthetic document for testing only.",
+      "ground_truth_fields": {
+        "invoice_number": "HD-2026-0888",
+        "issue_date": "2026-08-15",
+        "vendor": "Công ty TNHH Mẫu An Phú",
+        "total_amount": "4573800",
+        "currency": "VND"
+      }
+    },
+    {
+      "id": "varied-report-009",
+      "path": "report_009.pdf",
+      "split": "test",
+      "license": "synthetic",
+      "source": "datasets/make_samples.py",
+      "document_type": "report",
+      "category": "digital_pdf",
+      "language": "en",
+      "ground_truth_text": "Annual Sustainability Summary\nHarbor Green Energy Co — Public summary\nOverview\nRenewable generation supplied 64 percent of total output this year.\nGrid stability remained within national tolerance bands throughout.\nHighlights\nInstalled capacity grew by 180 megawatts\nCommunity programme reached 12 districts\nSafety incident rate improved by 31 percent\nThe full technical annex is available on request from the office.\nFictional synthetic document for testing only.",
+      "ground_truth_fields": {
+        "title": "Annual Sustainability Summary",
+        "renewable_share_percent": "64"
+      }
+    },
+    {
+      "id": "varied-receipt-010",
+      "path": "receipt_010.pdf",
+      "split": "test",
+      "license": "synthetic",
+      "source": "datasets/make_samples.py",
+      "document_type": "receipt",
+      "category": "digital_pdf",
+      "language": "vi",
+      "ground_truth_text": "PHIẾU THU TIỀN DỊCH VỤ\nMã phiếu: PT-2026-0455\nNgày: 20/09/2026\nĐơn vị: Trung tâm Giáo dục Ánh Dương\nPhí đào tạo nội bộ: 2.500.000 VND\nTài liệu in: 350.000 VND\nPhí quản lý: 150.000 VND\nTổng cộng: 3.000.000 VND\nFictional synthetic document for testing only.",
+      "ground_truth_fields": {
+        "receipt_code": "PT-2026-0455",
+        "issue_date": "2026-09-20",
+        "total_amount": "3000000",
+        "currency": "VND"
+      }
+    },
+    {
+      "id": "varied-skew-011",
+      "path": "skew_011.pdf",
+      "split": "test",
+      "license": "synthetic",
+      "source": "datasets/make_samples.py",
+      "document_type": "form",
+      "category": "rotated_skewed",
+      "language": "vi",
+      "ground_truth_text": "PHIẾU GHI NHẬN YÊU CẦU HỖ TRỢ\nBộ phận Chăm sóc khách hàng — Đường dây mẫu\nMã yêu cầu: YC-2026-1024\nNgày tiếp nhận: 02/10/2026\nKhách hàng: Hợp tác xã Nông nghiệp Tân Thịnh\nKênh: Điện thoại / Phone\nNội dung: Khách hàng phản hồi chậm trễ khiếu nại về chất lượng dịch vụ.\nMức độ ưu tiên: Cao / High\nNhân viên tiếp nhận: Trần Thị Mai\nFictional synthetic document for testing only.",
+      "ground_truth_fields": {
+        "request_code": "YC-2026-1024",
+        "priority": "Cao / High",
+        "received_date": "2026-10-02"
+      }
+    },
+    {
+      "id": "varied-skew_contract-012",
+      "path": "skew_contract_012.pdf",
+      "split": "val",
+      "license": "synthetic",
+      "source": "datasets/make_samples.py",
+      "document_type": "contract",
+      "category": "vi_en_mixed",
+      "language": "vi-en",
+      "ground_truth_text": "PHỤ LỤC HỢP ĐỒNG SỐ 02 / CONTRACT ANNEX 02\nGhép với Hợp đồng dịch vụ / Annex to the Service Agreement\nMục 1. Phạm vi bổ sung / Section 1. Additional scope\nBên A bổ sung dịch vụ đào tạo người dùng cuối trong quý IV.\nParty A adds end-user training services during the fourth quarter.\nMục 2. Ngân sách / Section 2. Budget\nNgân sách đào tạo: 120.000.000 VND (một trăm hai mươi triệu đồng).\nTraining budget: VND 120,000,000 (one hundred twenty million dong).\nPhụ lục này có hiệu lực từ ngày ký / This annex is effective from signature date.",
+      "ground_truth_fields": {
+        "annex_number": "02",
+        "training_budget_vnd": "120000000",
+        "language_mix": "vi-en"
+      }
+    }
+  ]
+}

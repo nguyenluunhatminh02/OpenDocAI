@@ -85,6 +85,7 @@ const STATUS_LABELS: Record<string, string> = {
   running: 'Running',
   uploaded: 'Uploaded',
   succeeded: 'Succeeded',
+  review_required: 'Review required',
   completed: 'Completed',
   failed: 'Failed',
   error: 'Error',
@@ -101,6 +102,8 @@ function statusTone(status: string): string {
     case 'succeeded':
     case 'completed':
       return 'bg-[hsl(var(--color-success)/0.12)] text-[hsl(var(--color-success))]';
+    case 'review_required':
+      return 'bg-[hsl(var(--color-warning)/0.15)] text-[hsl(var(--color-warning))]';
     case 'processing':
     case 'running':
     case 'queued':
@@ -126,7 +129,7 @@ function RunRow({ run }: { run: RunSummary }) {
             {run.processing_run_id}
           </p>
           <p className="mt-1 text-xs text-[hsl(var(--color-muted-foreground))]">
-            Open run status and result
+            Open run status, page viewer and result
           </p>
         </div>
         <span
@@ -192,6 +195,20 @@ export default async function DocumentPage({
             Document ID:{' '}
             <span className="font-mono">{document.document_id}</span>
           </p>
+          <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-xs text-[hsl(var(--color-muted-foreground))]">
+            <div>
+              <dt className="inline font-medium">MIME:</dt>{' '}
+              <dd className="inline">{document.mime_type || '—'}</dd>
+            </div>
+            <div>
+              <dt className="inline font-medium">SHA-256:</dt>{' '}
+              <dd className="inline font-mono">
+                {document.sha256
+                  ? `${document.sha256.slice(0, 16)}…`
+                  : '—'}
+              </dd>
+            </div>
+          </dl>
           <span
             className={`mt-3 inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${statusTone(
               document.status,

@@ -10,13 +10,12 @@ import hashlib
 import json
 import math
 import os
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pymupdf
-
-import unicodedata
 
 from opendoc_ai.config import Settings
 from opendoc_ai.engines.ocr.base import OcrLine
@@ -179,6 +178,52 @@ def _inverse_deskew_bbox(
     )
 
 
+def _layout_covers_native(
+    native_elements: list[Element],
+    layout_elements: list[Element],
+    *,
+    coverage_threshold: float = 0.6,
+    adopt_threshold: float = 0.7,
+) -> bool:
+    """True when layout blocks spatially cover most native lines.
+
+    Native extraction is line-granular while the layout classifier emits
+    block-granular elements, so plain IoU between a line and the block that
+    contains it is small by construction. The useful signal is *containment*:
+    the fraction of each native line's area that lies inside some layout box.
+    A native line counts as covered when containment >= ``coverage_threshold``;
+    the layout result is adopted when at least ``adopt_threshold`` of the
+    native lines are covered. This adopts classification (title/heading/list)
+    whenever it explains the page's geometry, without requiring the block text
+    to equal the concatenation of line texts.
+    """
+    if not native_elements or not layout_elements:
+        return False
+
+    def _intersection_area(a: BBox, b: BBox) -> float:
+        ix0, iy0 = max(a.x0, b.x0), max(a.y0, b.y0)
+        ix1, iy1 = min(a.x1, b.x1), min(a.y1, b.y1)
+        if ix1 <= ix0 or iy1 <= iy0:
+            return 0.0
+        return (ix1 - ix0) * (iy1 - iy0)
+
+    def _area(a: BBox) -> float:
+        return max(0.0, a.x1 - a.x0) * max(0.0, a.y1 - a.y0)
+
+    covered = 0
+    for nat in native_elements:
+        area = _area(nat)
+        if area <= 0:
+            continue
+        best = max(
+            (_intersection_area(nat, lay) / area for lay in layout_elements),
+            default=0.0,
+        )
+        if best >= coverage_threshold:
+            covered += 1
+    return covered / len(native_elements) >= adopt_threshold
+
+
 def _attach_language(elements: list[Element], page_number: int) -> str | None:
     """Detect the page language and annotate each element's attributes.
 
@@ -338,6 +383,9 @@ def run_pipeline(
     pages: list[Page] = []
     languages: set[str] = set()
     artifacts: dict[str, bytes] = {}
+    # §10.2 Stage E: record every engine/model that actually contributes to
+    # this run so Processing.model_versions is never empty by construction.
+    model_versions: dict[str, str] = {"native-pdf": getattr(pymupdf, "__version__", "unknown")}
 
     with pymupdf.open(stream=data, filetype="pdf") as doc:
         if doc.needs_pass:
@@ -357,11 +405,14 @@ def run_pipeline(
                 # regions (spatial overlap), regardless of exact text match,
                 # so type information (title/heading/list) is actually used.
                 try:
+                    from opendoc_ai.layout.detector import ENGINE_NAME as _LAYOUT_ENGINE
+                    from opendoc_ai.layout.detector import LAYOUT_VERSION as _LAYOUT_VERSION
                     from opendoc_ai.layout.detector import to_elements as _layout_elements
 
                     layout_elements = _layout_elements(pg, page_number)
                     if layout_elements and _layout_covers_native(elements, layout_elements):
                         elements = layout_elements
+                        model_versions[_LAYOUT_ENGINE] = _LAYOUT_VERSION
                 except Exception:
                     pass  # Layout classification is optional; keep native text.
                 if not elements:
@@ -378,6 +429,10 @@ def run_pipeline(
                     )
                     try:
                         ocr = ocr_engine.recognize(ocr_png, language=settings.ocr_language)
+                        # Stage E: record OCR engine + version actually used.
+                        model_versions[ocr_engine.name] = getattr(
+                            ocr_engine, "version", None
+                        ) or getattr(ocr, "engine_version", None) or "unknown"
                         elements = _ocr_elements(
                             ocr.lines, page_number, ocr_engine.name, rendered.width_px, rendered.height_px
                         )
@@ -480,6 +535,7 @@ def run_pipeline(
             engine="pipeline",
             engine_version="0.1.0",
             pipeline_profile=pipeline_profile or settings.default_pipeline_profile,
+            model_versions=model_versions,
             started_at=started_at,
             completed_at=completed_at,
         ),

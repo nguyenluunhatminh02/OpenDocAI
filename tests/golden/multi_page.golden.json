@@ -1,0 +1,252 @@
+{
+  "source": "multi_page.pdf",
+  "canonical": {
+    "schema_version": "1.0",
+    "document": {
+      "source_name": "multi_page.pdf",
+      "mime_type": "application/pdf",
+      "sha256": "a0cd9949cbb04bebb81a24018e08e7b604c12cecb69bf217f70419a3a13a1237",
+      "page_count": 3,
+      "languages": [
+        "en"
+      ]
+    },
+    "processing": {
+      "engine": "native-pdf",
+      "engine_version": "0.1.0",
+      "pipeline_profile": "balanced-v1",
+      "model_versions": {}
+    },
+    "pages": [
+      {
+        "page_number": 1,
+        "width": 400.0,
+        "height": 500.0,
+        "bbox_reference": "crop_box",
+        "coordinate_space": "page_points_top_left",
+        "rendered_image_key": null,
+        "render_dpi": null,
+        "applied_rotation_deg": 0,
+        "deskew_angle_deg": 0.0,
+        "elements": [
+          {
+            "id": "p1_b000",
+            "type": "paragraph",
+            "text": "Page One Title",
+            "reading_order": 0,
+            "bbox": {
+              "x0": 0.075,
+              "y0": 0.06989999389648438,
+              "x1": 0.30845003128051757,
+              "y1": 0.10837200164794922,
+              "coordinate_space": "normalized_0_1",
+              "origin": "top_left"
+            },
+            "confidence": {
+              "value": null,
+              "kind": "engine_score",
+              "calibrated": false
+            },
+            "provenance": {
+              "engine": "native-pdf",
+              "model": null,
+              "page_number": 1,
+              "source_region_id": null
+            },
+            "parent_id": null,
+            "children": [],
+            "attributes": {},
+            "row_count": null,
+            "column_count": null,
+            "cells": null,
+            "header_rows": null,
+            "structure_status": null,
+            "html_artifact": null
+          },
+          {
+            "id": "p1_b001",
+            "type": "paragraph",
+            "text": "First page content here.",
+            "reading_order": 1,
+            "bbox": {
+              "x0": 0.075,
+              "y0": 0.13635000610351564,
+              "x1": 0.3654274368286133,
+              "y1": 0.1665780029296875,
+              "coordinate_space": "normalized_0_1",
+              "origin": "top_left"
+            },
+            "confidence": {
+              "value": null,
+              "kind": "engine_score",
+              "calibrated": false
+            },
+            "provenance": {
+              "engine": "native-pdf",
+              "model": null,
+              "page_number": 1,
+              "source_region_id": null
+            },
+            "parent_id": null,
+            "children": [],
+            "attributes": {},
+            "row_count": null,
+            "column_count": null,
+            "cells": null,
+            "header_rows": null,
+            "structure_status": null,
+            "html_artifact": null
+          }
+        ]
+      },
+      {
+        "page_number": 2,
+        "width": 400.0,
+        "height": 500.0,
+        "bbox_reference": "crop_box",
+        "coordinate_space": "page_points_top_left",
+        "rendered_image_key": null,
+        "render_dpi": null,
+        "applied_rotation_deg": 0,
+        "deskew_angle_deg": 0.0,
+        "elements": [
+          {
+            "id": "p2_b000",
+            "type": "paragraph",
+            "text": "Page Two Title",
+            "reading_order": 0,
+            "bbox": {
+              "x0": 0.075,
+              "y0": 0.06989999389648438,
+              "x1": 0.30841503143310545,
+              "y1": 0.10837200164794922,
+              "coordinate_space": "normalized_0_1",
+              "origin": "top_left"
+            },
+            "confidence": {
+              "value": null,
+              "kind": "engine_score",
+              "calibrated": false
+            },
+            "provenance": {
+              "engine": "native-pdf",
+              "model": null,
+              "page_number": 2,
+              "source_region_id": null
+            },
+            "parent_id": null,
+            "children": [],
+            "attributes": {},
+            "row_count": null,
+            "column_count": null,
+            "cells": null,
+            "header_rows": null,
+            "structure_status": null,
+            "html_artifact": null
+          },
+          {
+            "id": "p2_b001",
+            "type": "paragraph",
+            "text": "Second page body text.",
+            "reading_order": 1,
+            "bbox": {
+              "x0": 0.075,
+              "y0": 0.13635000610351564,
+              "x1": 0.3639424514770508,
+              "y1": 0.1665780029296875,
+              "coordinate_space": "normalized_0_1",
+              "origin": "top_left"
+            },
+            "confidence": {
+              "value": null,
+              "kind": "engine_score",
+              "calibrated": false
+            },
+            "provenance": {
+              "engine": "native-pdf",
+              "model": null,
+              "page_number": 2,
+              "source_region_id": null
+            },
+            "parent_id": null,
+            "children": [],
+            "attributes": {},
+            "row_count": null,
+            "column_count": null,
+            "cells": null,
+            "header_rows": null,
+            "structure_status": null,
+            "html_artifact": null
+          }
+        ]
+      },
+      {
+        "page_number": 3,
+        "width": 400.0,
+        "height": 500.0,
+        "bbox_reference": "crop_box",
+        "coordinate_space": "page_points_top_left",
+        "rendered_image_key": null,
+        "render_dpi": null,
+        "applied_rotation_deg": 0,
+        "deskew_angle_deg": 0.0,
+        "elements": [
+          {
+            "id": "p3_b000",
+            "type": "paragraph",
+            "text": "Final Page",
+            "reading_order": 0,
+            "bbox": {
+              "x0": 0.075,
+              "y0": 0.06989999389648438,
+              "x1": 0.24230005264282226,
+              "y1": 0.10837200164794922,
+              "coordinate_space": "normalized_0_1",
+              "origin": "top_left"
+            },
+            "confidence": {
+              "value": null,
+              "kind": "engine_score",
+              "calibrated": false
+            },
+            "provenance": {
+              "engine": "native-pdf",
+              "model": null,
+              "page_number": 3,
+              "source_region_id": null
+            },
+            "parent_id": null,
+            "children": [],
+            "attributes": {},
+            "row_count": null,
+            "column_count": null,
+            "cells": null,
+            "header_rows": null,
+            "structure_status": null,
+            "html_artifact": null
+          }
+        ]
+      }
+    ],
+    "warnings": [
+      {
+        "code": "LOW_TEXT_COVERAGE",
+        "message": "Native text covers only 1.8% of the page; may need OCR.",
+        "page_number": 1
+      },
+      {
+        "code": "LOW_TEXT_COVERAGE",
+        "message": "Native text covers only 1.8% of the page; may need OCR.",
+        "page_number": 2
+      },
+      {
+        "code": "LOW_TEXT_COVERAGE",
+        "message": "Native text covers only 0.6% of the page; may need OCR.",
+        "page_number": 3
+      }
+    ],
+    "artifacts": []
+  },
+  "text": "===== Document: multi_page.pdf =====\nschema_version: 1.0\n\n===== Page 1 =====\nPage One Title\n\nFirst page content here.\n\n\n----------------------------------------\n===== Page 2 =====\nPage Two Title\n\nSecond page body text.\n\n\n----------------------------------------\n===== Page 3 =====\nFinal Page\n",
+  "markdown": "<!-- document: multi_page.pdf -->\n<!-- schema_version: 1.0 -->\n\n<!-- page 1 -->\nPage One Title\n\nFirst page content here.\n\n<!-- page 2 -->\nPage Two Title\n\nSecond page body text.\n\n<!-- page 3 -->\nFinal Page\n"
+}

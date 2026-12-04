@@ -24,6 +24,7 @@ __all__ = [
     "link_value_to_element",
     "resolve_evidence",
     "normalize_for_match",
+    "find_evidence_for_value",
 ]
 
 

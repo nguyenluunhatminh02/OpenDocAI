@@ -157,10 +157,12 @@ export interface RunSummary {
   status: string;
 }
 
-/** Response from GET /api/v1/documents/{id} */
+/** Response from GET /api/v1/documents/{id} (openapi DocumentDetail) */
 export interface DocumentDetail {
   document_id: string;
   display_name: string;
+  mime_type: string;
+  sha256: string;
   status: string;
   runs: RunSummary[];
 }
@@ -171,14 +173,25 @@ export interface Progress {
   total_pages: number;
 }
 
-/** Response from GET /api/v1/runs/{id} */
+/** Response from GET /api/v1/runs/{id} (openapi RunStatus) */
 export interface RunStatus {
   processing_run_id: string;
   status: string;
-  stage: string;
+  stage: string | null;
   progress: Progress;
+  attempt: number;
   error_code: string | null;
+  error_message: string | null;
+  updated_at: string;
 }
+
+/** Response from GET /api/v1/runs/{id}/pages/{n} */
+export interface RunPageResponse {
+  page: Page;
+}
+
+/** Export format accepted by GET /api/v1/runs/{id}/export */
+export type ExportFormat = "md" | "markdown" | "json" | "txt";
 
 /** Response from POST /api/v1/runs/{id}/review */
 export interface ReviewPayload {

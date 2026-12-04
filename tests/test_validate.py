@@ -1,3 +1,6 @@
+import gzip
+import io
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -49,3 +52,69 @@ def test_mime_mismatch():
     with pytest.raises(ValidationError) as exc:
         _validate("simple.pdf", declared_mime="image/png")
     assert exc.value.code == "INVALID_FILE"
+
+
+def test_zip_bomb_detected():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("data.txt", b"A" * 1_000_000)
+    compressed = buf.getvalue()
+
+    with pytest.raises(ValidationError) as exc:
+        validate_upload(
+            "bomb.zip",
+            compressed,
+            max_bytes=len(compressed) + 1000,
+            max_pages=1,
+            max_decompression_ratio=10.0,
+        )
+    assert exc.value.code == "DECOMPRESSION_BOMB"
+
+
+def test_gzip_bomb_detected():
+    compressed = gzip.compress(b"B" * 1_000_000)
+
+    with pytest.raises(ValidationError) as exc:
+        validate_upload(
+            "bomb.gz",
+            compressed,
+            max_bytes=len(compressed) + 1000,
+            max_pages=1,
+            max_decompression_ratio=10.0,
+        )
+    assert exc.value.code == "DECOMPRESSION_BOMB"
+
+
+def test_normal_zip_passes():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("data.txt", b"small content")
+    compressed = buf.getvalue()
+
+    with pytest.raises(ValidationError) as exc:
+        validate_upload(
+            "normal.zip",
+            compressed,
+            max_bytes=len(compressed) + 1000,
+            max_pages=1,
+            max_decompression_ratio=100.0,
+        )
+    assert exc.value.code == "UNSUPPORTED_FORMAT"
+
+
+def test_uncompressed_bytes_cap():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("data.txt", b"X" * 500_000)
+    compressed = buf.getvalue()
+
+    with pytest.raises(ValidationError) as exc:
+        validate_upload(
+            "bomb.zip",
+            compressed,
+            max_bytes=len(compressed) + 1000,
+            max_pages=1,
+            max_decompression_ratio=1000.0,
+            max_uncompressed_bytes=100_000,
+        )
+    assert exc.value.code == "DECOMPRESSION_BOMB"

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import platform
 import time
 
 import pytest
@@ -46,6 +48,56 @@ class TestRunWithLimits:
     def test_invalid_timeout_raises(self) -> None:
         with pytest.raises(ValueError):
             run_with_limits(_fast_function, timeout_s=0)
+
+
+def _get_pid() -> int:
+    """Module-level (picklable under spawn): report the child's PID."""
+    return os.getpid()
+
+
+def _allocate_huge() -> None:
+    """Try to allocate 512 MiB -- must fail under a small RLIMIT_AS cap."""
+    bytearray(512 * 1024 * 1024)
+
+
+def _busy_loop() -> None:
+    """Burn CPU forever -- must be killed by RLIMIT_CPU / wall-clock."""
+    while True:
+        pass
+
+
+def _tmpdir_value() -> str | None:
+    return os.environ.get("TMPDIR")
+
+
+class TestResourceLimits:
+    """Master Plan §17.3: memory/CPU caps, hard-kill, recycle per job."""
+
+    def test_fresh_process_per_job(self) -> None:
+        ok1, pid1 = run_with_limits(_get_pid, timeout_s=10.0)
+        ok2, pid2 = run_with_limits(_get_pid, timeout_s=10.0)
+        assert ok1 is True and ok2 is True
+        assert pid1 != pid2, "each job must run in a brand-new process"
+        assert pid1 != os.getpid()
+
+    @pytest.mark.skipif(platform.system() != "Linux", reason="RLIMIT_AS is Linux-only")
+    def test_memory_cap_blocks_large_allocation(self) -> None:
+        # 512 MiB AS lets the interpreter + child imports start; the 512 MiB
+        # allocation request still must fail under the cap.
+        ok, error = run_with_limits(_allocate_huge, timeout_s=15.0, max_memory_mb=512)
+        assert ok is False
+        assert "MemoryError" in error
+
+    @pytest.mark.skipif(platform.system() != "Linux", reason="RLIMIT_CPU is Linux-only")
+    def test_cpu_cap_kills_busy_loop(self) -> None:
+        ok, error = run_with_limits(_busy_loop, timeout_s=15.0, max_cpu_seconds=1)
+        assert ok is False
+        assert "CPU_LIMIT" in error or "KILLED" in error
+
+    def test_tmpdir_exported_to_child(self, tmp_path) -> None:
+        ok, value = run_with_limits(_tmpdir_value, timeout_s=10.0, tmpdir=str(tmp_path))
+        assert ok is True
+        assert value == str(tmp_path)
 
 
 class TestValidateObjectKey:

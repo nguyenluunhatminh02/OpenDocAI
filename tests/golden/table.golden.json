@@ -1,0 +1,386 @@
+{
+  "source": "table.pdf",
+  "canonical": {
+    "schema_version": "1.0",
+    "document": {
+      "source_name": "table.pdf",
+      "mime_type": "application/pdf",
+      "sha256": "aacc1df48101dd44a85c2bde483aff3b0489873c5ce4689f06d1eb1adb96df47",
+      "page_count": 1,
+      "languages": [
+        "en"
+      ]
+    },
+    "processing": {
+      "engine": "native-pdf",
+      "engine_version": "0.1.0",
+      "pipeline_profile": "balanced-v1",
+      "model_versions": {}
+    },
+    "pages": [
+      {
+        "page_number": 1,
+        "width": 500.0,
+        "height": 600.0,
+        "bbox_reference": "crop_box",
+        "coordinate_space": "page_points_top_left",
+        "rendered_image_key": null,
+        "render_dpi": null,
+        "applied_rotation_deg": 0,
+        "deskew_angle_deg": 0.0,
+        "elements": [
+          {
+            "id": "p1_b000",
+            "type": "paragraph",
+            "text": "Data Table Example",
+            "reading_order": 0,
+            "bbox": {
+              "x0": 0.08,
+              "y0": 0.05824999491373698,
+              "x1": 0.33365203857421877,
+              "y1": 0.09031000137329101,
+              "coordinate_space": "normalized_0_1",
+              "origin": "top_left"
+            },
+            "confidence": {
+              "value": null,
+              "kind": "engine_score",
+              "calibrated": false
+            },
+            "provenance": {
+              "engine": "native-pdf",
+              "model": null,
+              "page_number": 1,
+              "source_region_id": null
+            },
+            "parent_id": null,
+            "children": [],
+            "attributes": {},
+            "row_count": null,
+            "column_count": null,
+            "cells": null,
+            "header_rows": null,
+            "structure_status": null,
+            "html_artifact": null
+          },
+          {
+            "id": "p1_b001",
+            "type": "paragraph",
+            "text": "Name",
+            "reading_order": 1,
+            "bbox": {
+              "x0": 0.08,
+              "y0": 0.14695833841959635,
+              "x1": 0.13867401123046874,
+              "y1": 0.1721483357747396,
+              "coordinate_space": "normalized_0_1",
+              "origin": "top_left"
+            },
+            "confidence": {
+              "value": null,
+              "kind": "engine_score",
+              "calibrated": false
+            },
+            "provenance": {
+              "engine": "native-pdf",
+              "model": null,
+              "page_number": 1,
+              "source_region_id": null
+            },
+            "parent_id": null,
+            "children": [],
+            "attributes": {},
+            "row_count": null,
+            "column_count": null,
+            "cells": null,
+            "header_rows": null,
+            "structure_status": null,
+            "html_artifact": null
+          },
+          {
+            "id": "p1_b002",
+            "type": "paragraph",
+            "text": "Age",
+            "reading_order": 2,
+            "bbox": {
+              "x0": 0.3,
+              "y0": 0.14695833841959635,
+              "x1": 0.33913800048828124,
+              "y1": 0.1721483357747396,
+              "coordinate_space": "normalized_0_1",
+              "origin": "top_left"
+            },
+            "confidence": {
+              "value": null,
+              "kind": "engine_score",
+              "calibrated": false
+            },
+            "provenance": {
+              "engine": "native-pdf",
+              "model": null,
+              "page_number": 1,
+              "source_region_id": null
+            },
+            "parent_id": null,
+            "children": [],
+            "attributes": {},
+            "row_count": null,
+            "column_count": null,
+            "cells": null,
+            "header_rows": null,
+            "structure_status": null,
+            "html_artifact": null
+          },
+          {
+            "id": "p1_b003",
+            "type": "paragraph",
+            "text": "City",
+            "reading_order": 3,
+            "bbox": {
+              "x0": 0.5,
+              "y0": 0.14695833841959635,
+              "x1": 0.5378839721679688,
+              "y1": 0.1721483357747396,
+              "coordinate_space": "normalized_0_1",
+              "origin": "top_left"
+            },
+            "confidence": {
+              "value": null,
+              "kind": "engine_score",
+              "calibrated": false
+            },
+            "provenance": {
+              "engine": "native-pdf",
+              "model": null,
+              "page_number": 1,
+              "source_region_id": null
+            },
+            "parent_id": null,
+            "children": [],
+            "attributes": {},
+            "row_count": null,
+            "column_count": null,
+            "cells": null,
+            "header_rows": null,
+            "structure_status": null,
+            "html_artifact": null
+          },
+          {
+            "id": "p1_b004",
+            "type": "paragraph",
+            "text": "Alice",
+            "reading_order": 4,
+            "bbox": {
+              "x0": 0.08,
+              "y0": 0.19695833841959634,
+              "x1": 0.12767401123046876,
+              "y1": 0.22214833577473958,
+              "coordinate_space": "normalized_0_1",
+              "origin": "top_left"
+            },
+            "confidence": {
+              "value": null,
+              "kind": "engine_score",
+              "calibrated": false
+            },
+            "provenance": {
+              "engine": "native-pdf",
+              "model": null,
+              "page_number": 1,
+              "source_region_id": null
+            },
+            "parent_id": null,
+            "children": [],
+            "attributes": {},
+            "row_count": null,
+            "column_count": null,
+            "cells": null,
+            "header_rows": null,
+            "structure_status": null,
+            "html_artifact": null
+          },
+          {
+            "id": "p1_b005",
+            "type": "paragraph",
+            "text": "30",
+            "reading_order": 5,
+            "bbox": {
+              "x0": 0.3,
+              "y0": 0.19695833841959634,
+              "x1": 0.3244639892578125,
+              "y1": 0.22214833577473958,
+              "coordinate_space": "normalized_0_1",
+              "origin": "top_left"
+            },
+            "confidence": {
+              "value": null,
+              "kind": "engine_score",
+              "calibrated": false
+            },
+            "provenance": {
+              "engine": "native-pdf",
+              "model": null,
+              "page_number": 1,
+              "source_region_id": null
+            },
+            "parent_id": null,
+            "children": [],
+            "attributes": {},
+            "row_count": null,
+            "column_count": null,
+            "cells": null,
+            "header_rows": null,
+            "structure_status": null,
+            "html_artifact": null
+          },
+          {
+            "id": "p1_b006",
+            "type": "paragraph",
+            "text": "Hanoi",
+            "reading_order": 6,
+            "bbox": {
+              "x0": 0.5,
+              "y0": 0.19695833841959634,
+              "x1": 0.5574639282226562,
+              "y1": 0.22214833577473958,
+              "coordinate_space": "normalized_0_1",
+              "origin": "top_left"
+            },
+            "confidence": {
+              "value": null,
+              "kind": "engine_score",
+              "calibrated": false
+            },
+            "provenance": {
+              "engine": "native-pdf",
+              "model": null,
+              "page_number": 1,
+              "source_region_id": null
+            },
+            "parent_id": null,
+            "children": [],
+            "attributes": {},
+            "row_count": null,
+            "column_count": null,
+            "cells": null,
+            "header_rows": null,
+            "structure_status": null,
+            "html_artifact": null
+          },
+          {
+            "id": "p1_b007",
+            "type": "paragraph",
+            "text": "Bob",
+            "reading_order": 7,
+            "bbox": {
+              "x0": 0.08,
+              "y0": 0.24695833841959636,
+              "x1": 0.11913800811767578,
+              "y1": 0.27214833577473957,
+              "coordinate_space": "normalized_0_1",
+              "origin": "top_left"
+            },
+            "confidence": {
+              "value": null,
+              "kind": "engine_score",
+              "calibrated": false
+            },
+            "provenance": {
+              "engine": "native-pdf",
+              "model": null,
+              "page_number": 1,
+              "source_region_id": null
+            },
+            "parent_id": null,
+            "children": [],
+            "attributes": {},
+            "row_count": null,
+            "column_count": null,
+            "cells": null,
+            "header_rows": null,
+            "structure_status": null,
+            "html_artifact": null
+          },
+          {
+            "id": "p1_b008",
+            "type": "paragraph",
+            "text": "25",
+            "reading_order": 8,
+            "bbox": {
+              "x0": 0.3,
+              "y0": 0.24695833841959636,
+              "x1": 0.3244639892578125,
+              "y1": 0.27214833577473957,
+              "coordinate_space": "normalized_0_1",
+              "origin": "top_left"
+            },
+            "confidence": {
+              "value": null,
+              "kind": "engine_score",
+              "calibrated": false
+            },
+            "provenance": {
+              "engine": "native-pdf",
+              "model": null,
+              "page_number": 1,
+              "source_region_id": null
+            },
+            "parent_id": null,
+            "children": [],
+            "attributes": {},
+            "row_count": null,
+            "column_count": null,
+            "cells": null,
+            "header_rows": null,
+            "structure_status": null,
+            "html_artifact": null
+          },
+          {
+            "id": "p1_b009",
+            "type": "paragraph",
+            "text": "HCMC",
+            "reading_order": 9,
+            "bbox": {
+              "x0": 0.5,
+              "y0": 0.24695833841959636,
+              "x1": 0.5659779052734375,
+              "y1": 0.27214833577473957,
+              "coordinate_space": "normalized_0_1",
+              "origin": "top_left"
+            },
+            "confidence": {
+              "value": null,
+              "kind": "engine_score",
+              "calibrated": false
+            },
+            "provenance": {
+              "engine": "native-pdf",
+              "model": null,
+              "page_number": 1,
+              "source_region_id": null
+            },
+            "parent_id": null,
+            "children": [],
+            "attributes": {},
+            "row_count": null,
+            "column_count": null,
+            "cells": null,
+            "header_rows": null,
+            "structure_status": null,
+            "html_artifact": null
+          }
+        ]
+      }
+    ],
+    "warnings": [
+      {
+        "code": "LOW_TEXT_COVERAGE",
+        "message": "Native text covers only 1.8% of the page; may need OCR.",
+        "page_number": 1
+      }
+    ],
+    "artifacts": []
+  },
+  "text": "===== Document: table.pdf =====\nschema_version: 1.0\n\n===== Page 1 =====\nData Table Example\n\nName\n\nAge\n\nCity\n\nAlice\n\n30\n\nHanoi\n\nBob\n\n25\n\nHCMC\n",
+  "markdown": "<!-- document: table.pdf -->\n<!-- schema_version: 1.0 -->\n\n<!-- page 1 -->\nData Table Example\n\nName\n\nAge\n\nCity\n\nAlice\n\n30\n\nHanoi\n\nBob\n\n25\n\nHCMC\n"
+}

@@ -92,13 +92,13 @@ def _generate(pdf_path: Path) -> dict:
 
 
 def main() -> int:
-    if os.environ.get("CI", "").lower() == "true":
-        print("ERROR: --update is forbidden in CI", file=sys.stderr)
-        return 1
-
     if "--update" not in sys.argv:
         print("Usage: python tests/make_golden.py --update")
         return 0
+
+    if os.environ.get("CI", "").lower() == "true":
+        print("ERROR: --update is forbidden in CI", file=sys.stderr)
+        return 1
 
     _ensure_fixtures()
     GOLDEN.mkdir(parents=True, exist_ok=True)

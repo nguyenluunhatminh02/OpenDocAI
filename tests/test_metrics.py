@@ -1,4 +1,4 @@
-"""Tests for evaluation metrics module."""
+"""Tests for evaluation metrics module and API /metrics endpoint."""
 
 from __future__ import annotations
 
@@ -225,3 +225,72 @@ class TestTableCellF1:
             {'row': 0, 'column': 0, 'text': 'Text'},
         ]
         assert table_cell_f1(pred, gold) == 1.0
+
+
+class TestApiMetricsRegistry:
+    """Tests for the API metrics registry (Prometheus exposition)."""
+
+    def test_empty_registry_renders_zeros(self) -> None:
+        from opendoc_ai.api.metrics import MetricsRegistry
+
+        reg = MetricsRegistry()
+        text = reg.render_prometheus()
+        assert "opendoc_jobs_succeeded_total 0" in text
+        assert "opendoc_jobs_failed_total 0" in text
+        assert "opendoc_queue_depth 0" in text
+
+    def test_record_request_increments_counter(self) -> None:
+        from opendoc_ai.api.metrics import MetricsRegistry
+
+        reg = MetricsRegistry()
+        reg.record_request("GET", 0.05)
+        reg.record_request("GET", 0.10)
+        reg.record_request("POST", 0.20)
+
+        text = reg.render_prometheus()
+        assert 'opendoc_http_requests_total{method="GET"} 2' in text
+        assert 'opendoc_http_requests_total{method="POST"} 1' in text
+        assert 'opendoc_http_request_duration_seconds_count{method="GET"} 2' in text
+
+    def test_job_counters(self) -> None:
+        from opendoc_ai.api.metrics import MetricsRegistry
+
+        reg = MetricsRegistry()
+        reg.record_job_succeeded(3)
+        reg.record_job_failed(2)
+
+        snap = reg.snapshot()
+        assert snap["jobs_succeeded"] == 3
+        assert snap["jobs_failed"] == 2
+
+    def test_queue_depth_gauge(self) -> None:
+        from opendoc_ai.api.metrics import MetricsRegistry
+
+        reg = MetricsRegistry()
+        reg.set_queue_depth(7)
+        assert reg.snapshot()["queue_depth"] == 7
+        reg.set_queue_depth(0)
+        assert reg.snapshot()["queue_depth"] == 0
+
+    def test_prometheus_content_type_and_format(self) -> None:
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from opendoc_ai.api.metrics import get_metrics_registry, router
+
+        app = FastAPI()
+        app.include_router(router)
+        client = TestClient(app)
+
+        get_metrics_registry().reset()
+        get_metrics_registry().record_request("GET", 0.01)
+        get_metrics_registry().record_job_succeeded(1)
+        get_metrics_registry().set_queue_depth(4)
+
+        response = client.get("/metrics")
+        assert response.status_code == 200
+        assert "text/plain" in response.headers["content-type"]
+        body = response.text
+        assert "opendoc_http_requests_total" in body
+        assert "opendoc_jobs_succeeded_total" in body
+        assert "opendoc_queue_depth" in body

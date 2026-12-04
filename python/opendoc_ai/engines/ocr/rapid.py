@@ -15,29 +15,41 @@ class RapidOcrEngine:
     version = "1.0"
 
     def __init__(self) -> None:
+        # Do NOT construct the ONNX engine here: RapidOCR loads several models
+        # and spawns thread pools eagerly, which is slow and can exhaust threads
+        # when engine discovery runs in tests or in the API process. Build it
+        # lazily on first ``recognize`` call instead.
         self._engine = None
         self._available = self._try_import()
 
     def _try_import(self) -> bool:
         try:
-            from rapidocr_onnxruntime import RapidOCR
-            self._engine = RapidOCR()
+            import rapidocr_onnxruntime  # noqa: F401
+
             return True
         except Exception:
             return False
+
+    def _get_engine(self):
+        if self._engine is None:
+            from rapidocr_onnxruntime import RapidOCR
+
+            self._engine = RapidOCR()
+        return self._engine
 
     @property
     def available(self) -> bool:
         return self._available
 
     def recognize(self, png_bytes: bytes, *, language: str = "eng") -> OcrResult:
-        if not self._available or self._engine is None:
+        if not self._available:
             return OcrResult(engine=self.name, engine_version=self.version)
 
         try:
+            engine = self._get_engine()
             # RapidOCR accepts bytes directly; result is list of [box, text, confidence]
             # where box is [[x0,y0],[x1,y1],[x2,y2],[x3,y3]] in pixel coordinates.
-            result, _elapse = self._engine(png_bytes)
+            result, _elapse = engine(png_bytes)
             if not result:
                 return OcrResult(engine=self.name, engine_version=self.version)
 

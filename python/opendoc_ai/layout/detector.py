@@ -36,6 +36,7 @@ import pymupdf
 from opendoc_ai.schemas import BBox, Confidence, Element, ElementType, Provenance
 
 ENGINE_NAME = "layout-heuristic"
+LAYOUT_VERSION = "1.0"
 
 # Fraction of the page height treated as the header / footer band.
 HEADER_BAND = 0.09
@@ -402,4 +403,4 @@ def to_elements(page: pymupdf.Page, page_number: int) -> list[Element]:
     return elements
 
 
-__all__ = ["classify_blocks", "to_elements", "ENGINE_NAME"]
+__all__ = ["classify_blocks", "to_elements", "ENGINE_NAME", "LAYOUT_VERSION"]

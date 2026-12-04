@@ -173,6 +173,14 @@ Reports are timestamped and saved to `benchmarks/reports/`:
 - `benchmark_<config_name>_<timestamp>.md`: Summary tables and per-engine
   breakdowns.
 
+Each report records (Master Plan §15.5/§15.6): engine name/version and
+availability, dataset identity (name, schema version, manifest SHA256),
+per-document and aggregate CER/WER with p50/p95, error examples, runtime
+(cold start and warm runs) and peak memory, hardware (CPU/RAM/Python/CUDA),
+and a failure taxonomy. Engines with missing dependencies are marked
+`skipped` with a reason; failed documents remain in the report and are
+excluded from aggregates.
+
 Example Markdown output:
 
 ```markdown

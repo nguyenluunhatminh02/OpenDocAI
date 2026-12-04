@@ -5,14 +5,40 @@
   "manifest": "datasets/samples/manifest.json",
   "engine": "native-pdf",
   "engine_version": "0.1.0",
-  "timestamp": "2026-12-04T11:59:36.291936+00:00",
+  "dataset": {
+    "manifest": "datasets/samples/manifest.json",
+    "name": "opendoc-synthetic-vi",
+    "schema_version": "1.0",
+    "version": null,
+    "generator": "scripts/gen_samples.py",
+    "sha256": "7e6ee98582dda83c",
+    "sample_count": 10
+  },
+  "hardware": {
+    "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+    "system": "Linux",
+    "release": "7.0.0-44-generic",
+    "machine": "x86_64",
+    "processor": "x86_64",
+    "python_version": "3.12.3",
+    "cpu_count": 16,
+    "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+    "total_memory_gb": 62.5,
+    "peak_rss_mb": 1471.65,
+    "cuda_available": false
+  },
+  "modes": {
+    "cold_start": true,
+    "warm_runs": 0
+  },
+  "timestamp": "2026-12-04T13:00:15.185112+00:00",
   "samples": [
     {
       "id": "synthetic-invoice-001",
       "path": "invoice_001.pdf",
       "pages": 1,
       "elements": 11,
-      "duration_ms": 17.79,
+      "duration_ms": 21.63,
       "status": "ok"
     },
     {
@@ -20,7 +46,7 @@
       "path": "invoice_002.pdf",
       "pages": 1,
       "elements": 12,
-      "duration_ms": 8.89,
+      "duration_ms": 10.71,
       "status": "ok"
     },
     {
@@ -28,7 +54,7 @@
       "path": "invoice_003.pdf",
       "pages": 1,
       "elements": 12,
-      "duration_ms": 8.55,
+      "duration_ms": 9.39,
       "status": "ok"
     },
     {
@@ -36,7 +62,7 @@
       "path": "invoice_004.pdf",
       "pages": 1,
       "elements": 12,
-      "duration_ms": 11.45,
+      "duration_ms": 6.75,
       "status": "ok"
     },
     {
@@ -44,7 +70,7 @@
       "path": "invoice_005.pdf",
       "pages": 1,
       "elements": 12,
-      "duration_ms": 14.41,
+      "duration_ms": 6.58,
       "status": "ok"
     },
     {
@@ -52,7 +78,7 @@
       "path": "report_001.pdf",
       "pages": 1,
       "elements": 6,
-      "duration_ms": 17.26,
+      "duration_ms": 6.29,
       "status": "ok"
     },
     {
@@ -60,7 +86,7 @@
       "path": "report_002.pdf",
       "pages": 1,
       "elements": 7,
-      "duration_ms": 14.75,
+      "duration_ms": 5.47,
       "status": "ok"
     },
     {
@@ -68,7 +94,7 @@
       "path": "report_003.pdf",
       "pages": 1,
       "elements": 7,
-      "duration_ms": 7.71,
+      "duration_ms": 6.1,
       "status": "ok"
     },
     {
@@ -76,7 +102,7 @@
       "path": "report_004.pdf",
       "pages": 1,
       "elements": 7,
-      "duration_ms": 7.45,
+      "duration_ms": 6.37,
       "status": "ok"
     },
     {
@@ -84,7 +110,7 @@
       "path": "receipt_001.pdf",
       "pages": 1,
       "elements": 7,
-      "duration_ms": 7.34,
+      "duration_ms": 5.9,
       "status": "ok"
     }
   ],
@@ -94,7 +120,19 @@
     "failed_samples": 0,
     "total_elements": 93,
     "mean_elements_per_sample": 9.3,
-    "total_duration_ms": 115.6,
-    "mean_duration_ms": 11.56
-  }
+    "total_duration_ms": 85.2,
+    "mean_duration_ms": 8.52,
+    "p50_ms": 6.47,
+    "p95_ms": 16.72,
+    "success_rate": 1.0
+  },
+  "runtime": {
+    "cold_run_ms": 85.73,
+    "peak_rss_mb": 1471.65
+  },
+  "failed_samples": [],
+  "notes": [
+    "native-pdf extracts the PDF text layer only — no OCR is performed.",
+    "OCR engines (tesseract, paddleocr, docling) are NOT installed in this environment and were not exercised."
+  ]
 }

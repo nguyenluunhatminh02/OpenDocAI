@@ -15,8 +15,18 @@ latest development line; there is no separate long-term support branch yet.
 ## Reporting a vulnerability
 
 **Please do not open a public issue, pull request, or discussion for a security
-problem.** Report it privately to the project maintainers (add the security
-contact address here before publishing, e.g. `security@<project-domain>`).
+problem.** Report it privately through one of these channels, in order of
+preference:
+
+1. **GitHub private vulnerability reporting** — open a *Security advisory*
+   from the repository's **Security** tab
+   (`/security/advisories/new`) if the repository has it enabled.
+2. **Email the maintainers** — if the repository's *Security* tab is not
+   available, use the contact address listed in the repository *About* section
+   or in [`README.md`](README.md). If neither exists, request a private channel
+   by opening a minimal public issue that contains **no vulnerability details**
+   (e.g. "Please enable private vulnerability reporting or provide a security
+   contact"), and move the discussion to a private channel once one is set up.
 
 Include:
 

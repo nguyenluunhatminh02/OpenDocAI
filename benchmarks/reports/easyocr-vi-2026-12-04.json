@@ -1,0 +1,51 @@
+{
+  "generated": "2026-12-04",
+  "engine": "easyocr+pipeline",
+  "samples": [
+    {
+      "id": "synthetic-invoice-001",
+      "pages": 1,
+      "elements": 11,
+      "chars": 339,
+      "duration_s": 5.3,
+      "warnings": [],
+      "status": "ok"
+    },
+    {
+      "id": "synthetic-invoice-002",
+      "pages": 1,
+      "elements": 12,
+      "chars": 362,
+      "duration_s": 0.54,
+      "warnings": [],
+      "status": "ok"
+    },
+    {
+      "id": "synthetic-invoice-003",
+      "pages": 1,
+      "elements": 12,
+      "chars": 389,
+      "duration_s": 0.6,
+      "warnings": [],
+      "status": "ok"
+    },
+    {
+      "id": "synthetic-invoice-004",
+      "pages": 1,
+      "elements": 12,
+      "chars": 380,
+      "duration_s": 0.6,
+      "warnings": [],
+      "status": "ok"
+    },
+    {
+      "id": "synthetic-invoice-005",
+      "pages": 1,
+      "elements": 12,
+      "chars": 364,
+      "duration_s": 0.64,
+      "warnings": [],
+      "status": "ok"
+    }
+  ]
+}

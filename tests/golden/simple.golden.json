@@ -1,0 +1,108 @@
+{
+  "source": "simple.pdf",
+  "canonical": {
+    "schema_version": "1.0",
+    "document": {
+      "source_name": "simple.pdf",
+      "mime_type": "application/pdf",
+      "sha256": "845e1989cc65228f9276999a0281193d4331393e1e3545448b392fa22d91cce3",
+      "page_count": 1,
+      "languages": [
+        "en"
+      ]
+    },
+    "processing": {
+      "engine": "native-pdf",
+      "engine_version": "0.1.0",
+      "pipeline_profile": "balanced-v1",
+      "model_versions": {}
+    },
+    "pages": [
+      {
+        "page_number": 1,
+        "width": 300.0,
+        "height": 400.0,
+        "bbox_reference": "crop_box",
+        "coordinate_space": "page_points_top_left",
+        "rendered_image_key": null,
+        "render_dpi": null,
+        "applied_rotation_deg": 0,
+        "deskew_angle_deg": 0.0,
+        "elements": [
+          {
+            "id": "p1_b000",
+            "type": "paragraph",
+            "text": "Hello OpenDoc",
+            "reading_order": 0,
+            "bbox": {
+              "x0": 0.13333333333333333,
+              "y0": 0.10699999809265137,
+              "x1": 0.4949333699544271,
+              "y1": 0.1619599914550781,
+              "coordinate_space": "normalized_0_1",
+              "origin": "top_left"
+            },
+            "confidence": {
+              "value": null,
+              "kind": "engine_score",
+              "calibrated": false
+            },
+            "provenance": {
+              "engine": "native-pdf",
+              "model": null,
+              "page_number": 1,
+              "source_region_id": null
+            },
+            "parent_id": null,
+            "children": [],
+            "attributes": {},
+            "row_count": null,
+            "column_count": null,
+            "cells": null,
+            "header_rows": null,
+            "structure_status": null,
+            "html_artifact": null
+          },
+          {
+            "id": "p1_b001",
+            "type": "paragraph",
+            "text": "Second paragraph line.",
+            "reading_order": 1,
+            "bbox": {
+              "x0": 0.13333333333333333,
+              "y0": 0.22043750762939454,
+              "x1": 0.5124299112955729,
+              "y1": 0.25822250366210936,
+              "coordinate_space": "normalized_0_1",
+              "origin": "top_left"
+            },
+            "confidence": {
+              "value": null,
+              "kind": "engine_score",
+              "calibrated": false
+            },
+            "provenance": {
+              "engine": "native-pdf",
+              "model": null,
+              "page_number": 1,
+              "source_region_id": null
+            },
+            "parent_id": null,
+            "children": [],
+            "attributes": {},
+            "row_count": null,
+            "column_count": null,
+            "cells": null,
+            "header_rows": null,
+            "structure_status": null,
+            "html_artifact": null
+          }
+        ]
+      }
+    ],
+    "warnings": [],
+    "artifacts": []
+  },
+  "text": "===== Document: simple.pdf =====\nschema_version: 1.0\n\n===== Page 1 =====\nHello OpenDoc\n\nSecond paragraph line.\n",
+  "markdown": "<!-- document: simple.pdf -->\n<!-- schema_version: 1.0 -->\n\n<!-- page 1 -->\nHello OpenDoc\n\nSecond paragraph line.\n"
+}

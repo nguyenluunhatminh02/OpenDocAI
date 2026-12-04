@@ -80,7 +80,12 @@ class ApiKeyMiddleware(BaseHTTPMiddleware):
             if not provided or provided != configured:
                 return JSONResponse(
                     status_code=401,
-                    content={"detail": "invalid_or_missing_api_key"},
+                    content={
+                        "code": "UNAUTHORIZED",
+                        "message": "invalid_or_missing_api_key",
+                        "request_id": request.headers.get("x-request-id", ""),
+                        "details": {},
+                    },
                 )
         request.state.workspace = _workspace_from_request(request)
         return await call_next(request)

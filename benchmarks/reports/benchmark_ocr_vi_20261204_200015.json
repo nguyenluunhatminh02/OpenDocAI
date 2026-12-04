@@ -1,0 +1,290 @@
+{
+  "type": "benchmark",
+  "config": "benchmarks/configs/ocr_vi.yaml",
+  "manifest": "datasets/samples/manifest.json",
+  "timestamp": "2026-12-04T13:00:15.669259+00:00",
+  "engines": {
+    "native-pdf": {
+      "status": "completed",
+      "available": true,
+      "version": "2.2",
+      "requires": [
+        "pymupdf"
+      ],
+      "engine_params": {
+        "description": "Extract text from native PDF text layer (no OCR)"
+      },
+      "samples": [
+        {
+          "id": "synthetic-invoice-001",
+          "cer": 0.008547,
+          "wer": 0.0,
+          "failure_class": "ok",
+          "duration_ms": 15.91,
+          "ref_chars": 351,
+          "hyp_chars": 350,
+          "status": "ok"
+        },
+        {
+          "id": "synthetic-invoice-002",
+          "cer": 0.008,
+          "wer": 0.0,
+          "failure_class": "ok",
+          "duration_ms": 9.58,
+          "ref_chars": 375,
+          "hyp_chars": 374,
+          "status": "ok"
+        },
+        {
+          "id": "synthetic-invoice-003",
+          "cer": 0.007463,
+          "wer": 0.0,
+          "failure_class": "ok",
+          "duration_ms": 6.82,
+          "ref_chars": 402,
+          "hyp_chars": 401,
+          "status": "ok"
+        },
+        {
+          "id": "synthetic-invoice-004",
+          "cer": 0.007634,
+          "wer": 0.0,
+          "failure_class": "ok",
+          "duration_ms": 5.65,
+          "ref_chars": 393,
+          "hyp_chars": 392,
+          "status": "ok"
+        },
+        {
+          "id": "synthetic-invoice-005",
+          "cer": 0.007958,
+          "wer": 0.0,
+          "failure_class": "ok",
+          "duration_ms": 6.23,
+          "ref_chars": 377,
+          "hyp_chars": 376,
+          "status": "ok"
+        },
+        {
+          "id": "synthetic-report-001",
+          "cer": 0.011429,
+          "wer": 0.0,
+          "failure_class": "ok",
+          "duration_ms": 5.57,
+          "ref_chars": 175,
+          "hyp_chars": 175,
+          "status": "ok"
+        },
+        {
+          "id": "synthetic-report-002",
+          "cer": 0.009756,
+          "wer": 0.0,
+          "failure_class": "ok",
+          "duration_ms": 5.46,
+          "ref_chars": 205,
+          "hyp_chars": 205,
+          "status": "ok"
+        },
+        {
+          "id": "synthetic-report-003",
+          "cer": 0.010417,
+          "wer": 0.0,
+          "failure_class": "ok",
+          "duration_ms": 5.95,
+          "ref_chars": 192,
+          "hyp_chars": 192,
+          "status": "ok"
+        },
+        {
+          "id": "synthetic-report-004",
+          "cer": 0.009009,
+          "wer": 0.0,
+          "failure_class": "ok",
+          "duration_ms": 7.58,
+          "ref_chars": 222,
+          "hyp_chars": 222,
+          "status": "ok"
+        },
+        {
+          "id": "synthetic-receipt-001",
+          "cer": 0.016043,
+          "wer": 0.0,
+          "failure_class": "ok",
+          "duration_ms": 7.72,
+          "ref_chars": 187,
+          "hyp_chars": 186,
+          "status": "ok"
+        }
+      ],
+      "aggregate": {
+        "mean_cer": 0.009626,
+        "mean_wer": 0.0,
+        "count": 10,
+        "total_samples": 10,
+        "failed_samples": 0,
+        "success_rate": 1.0,
+        "cer_p50": 0.01,
+        "cer_p95": 0.01
+      },
+      "runtime": {
+        "cold_run_ms": 562.81,
+        "cold_mean_ms": 56.28,
+        "total_ms": 1132.28,
+        "p50_ms": 6.53,
+        "p95_ms": 13.06,
+        "warm_runs": [
+          {
+            "run": 1,
+            "duration_ms": 569.46
+          }
+        ]
+      },
+      "memory": {
+        "peak_rss_mb_before": 578.76,
+        "peak_rss_mb_after": 585.03,
+        "peak_rss_mb": 585.03
+      },
+      "failure_taxonomy": {
+        "missing_text": 0,
+        "hallucinated_extraction": 0,
+        "wrong_character_diacritic": 0,
+        "wrong_reading_order": 0,
+        "page_failure": 0,
+        "ok": 10
+      },
+      "failed_samples": [],
+      "error_examples": []
+    },
+    "tesseract": {
+      "status": "skipped",
+      "available": false,
+      "version": null,
+      "requires": [
+        "pytesseract",
+        "Pillow"
+      ],
+      "reason": "missing dependencies: ['pytesseract', 'Pillow']",
+      "samples": [],
+      "aggregate": {
+        "mean_cer": null,
+        "mean_wer": null,
+        "count": 0
+      }
+    },
+    "docling": {
+      "status": "skipped",
+      "available": false,
+      "version": null,
+      "requires": [
+        "docling"
+      ],
+      "reason": "missing dependencies: ['docling']",
+      "samples": [],
+      "aggregate": {
+        "mean_cer": null,
+        "mean_wer": null,
+        "count": 0
+      }
+    },
+    "paddleocr": {
+      "status": "skipped",
+      "available": false,
+      "version": null,
+      "requires": [
+        "paddleocr"
+      ],
+      "reason": "missing dependencies: ['paddleocr']",
+      "samples": [],
+      "aggregate": {
+        "mean_cer": null,
+        "mean_wer": null,
+        "count": 0
+      }
+    }
+  },
+  "engine_status": {
+    "native-pdf": {
+      "available": true,
+      "version": "2.2",
+      "requires": [
+        "pymupdf"
+      ],
+      "error": null
+    },
+    "tesseract": {
+      "available": false,
+      "version": null,
+      "requires": [
+        "pytesseract",
+        "Pillow"
+      ],
+      "error": "No module named 'pytesseract'"
+    },
+    "docling": {
+      "available": false,
+      "version": null,
+      "requires": [
+        "docling"
+      ],
+      "error": "No module named 'docling'"
+    },
+    "paddleocr": {
+      "available": false,
+      "version": null,
+      "requires": [
+        "paddleocr"
+      ],
+      "error": "No module named 'paddleocr'"
+    }
+  },
+  "dataset": {
+    "manifest": "datasets/samples/manifest.json",
+    "name": "opendoc-synthetic-vi",
+    "schema_version": "1.0",
+    "version": null,
+    "generator": "scripts/gen_samples.py",
+    "sha256": "7e6ee98582dda83c",
+    "sample_count": 10
+  },
+  "hardware": {
+    "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+    "system": "Linux",
+    "release": "7.0.0-44-generic",
+    "machine": "x86_64",
+    "processor": "x86_64",
+    "python_version": "3.12.3",
+    "cpu_count": 16,
+    "cpu_model": "11th Gen Intel(R) Core(TM) i7-11850H @ 2.50GHz",
+    "total_memory_gb": 62.5,
+    "peak_rss_mb": 22.25,
+    "cuda_available": false
+  },
+  "modes": {
+    "cold_start": true,
+    "warm_runs": 1
+  },
+  "failure_taxonomy": {
+    "classes": [
+      "missing_text",
+      "hallucinated_extraction",
+      "wrong_character_diacritic",
+      "wrong_reading_order",
+      "page_failure"
+    ],
+    "counts": {
+      "missing_text": 0,
+      "hallucinated_extraction": 0,
+      "wrong_character_diacritic": 0,
+      "wrong_reading_order": 0,
+      "page_failure": 0,
+      "ok": 10
+    }
+  },
+  "failed_samples": [],
+  "notes": [
+    "native-pdf extracts the PDF text layer only — no OCR is performed.",
+    "OCR engines (tesseract, docling, paddleocr) are NOT installed in this environment and were skipped; no OCR-quality claims can be made from this report.",
+    "Failed documents are kept in the report and excluded from aggregates.",
+    "CER counts whitespace/line-break differences; WER=0 with small CER>0 means word content matched exactly."
+  ]
+}

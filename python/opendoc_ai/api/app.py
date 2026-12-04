@@ -1,18 +1,21 @@
 """FastAPI control plane (Master Plan §13).
 
 Endpoints are workspace-scoped via the ``X-Workspace`` header (default: default).
-Auth is intentionally minimal for local/self-host MVP; API key support is a
-production-hardening step.
+Auth is enforced when ``OPENDOC_API_KEY`` is set; otherwise the API is open.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from opendoc_ai.config import get_settings
@@ -37,6 +40,14 @@ try:
 except Exception:
     _SSE_ROUTER = None
 
+try:
+    from opendoc_ai.api.auth import ApiKeyMiddleware
+    _AUTH_MIDDLEWARE = ApiKeyMiddleware
+except Exception:
+    _AUTH_MIDDLEWARE = None
+
+_IDEMPOTENCY_CACHE: dict[str, dict] = {}
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -47,23 +58,74 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="OpenDoc AI", version="0.1.0", lifespan=lifespan)
+
 if _SSE_ROUTER is not None:
     app.include_router(_SSE_ROUTER)
+
+if _AUTH_MIDDLEWARE is not None and os.environ.get("OPENDOC_API_KEY", "").strip():
+    app.add_middleware(_AUTH_MIDDLEWARE)
 
 
 def _store() -> LocalObjectStore:
     return LocalObjectStore(get_settings().data_dir / "objects")
 
 
-def _workspace(header: str | None) -> str:
-    return header or "default"
+def _request_id(request: Request) -> str:
+    return request.headers.get("x-request-id", f"req_{uuid.uuid4().hex[:12]}")
 
 
-def _error(status: int, code: str, message: str, request_id: str) -> JSONResponse:
+def _error(status: int, code: str, message: str, request_id: str, details: dict | None = None) -> JSONResponse:
     return JSONResponse(
         status_code=status,
-        content={"code": code, "message": message, "request_id": request_id, "details": {}},
+        content={"code": code, "message": message, "request_id": request_id, "details": details or {}},
     )
+
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(request: Request, exc: HTTPException):
+    rid = _request_id(request)
+    detail = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+    code_map = {
+        401: "UNAUTHORIZED",
+        403: "FORBIDDEN",
+        404: "NOT_FOUND",
+        409: "CONFLICT",
+        413: "FILE_TOO_LARGE",
+        415: "UNSUPPORTED_FORMAT",
+        422: "INVALID_INPUT",
+        429: "RATE_LIMITED",
+    }
+    code = code_map.get(exc.status_code, "ERROR")
+    if detail == "invalid_or_missing_api_key":
+        code = "UNAUTHORIZED"
+    elif detail == "document_not_found":
+        code = "DOCUMENT_NOT_FOUND"
+    elif detail == "run_not_found":
+        code = "RUN_NOT_FOUND"
+    elif detail == "page_not_found":
+        code = "PAGE_NOT_FOUND"
+    elif detail.startswith("result_not_ready"):
+        code = "RESULT_NOT_READY"
+    elif detail == "export_not_ready":
+        code = "EXPORT_NOT_READY"
+    elif detail == "no_version":
+        code = "NO_VERSION"
+    return _error(exc.status_code, code, detail, rid)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    rid = _request_id(request)
+    errors = []
+    for err in exc.errors():
+        errors.append({"loc": err.get("loc"), "msg": err.get("msg"), "type": err.get("type")})
+    return _error(422, "VALIDATION_ERROR", "request_validation_failed", rid, {"errors": errors})
+
+
+@app.exception_handler(Exception)
+async def generic_exception_handler(request: Request, exc: Exception):
+    rid = _request_id(request)
+    return _error(500, "INTERNAL_ERROR", "internal_server_error", rid)
 
 
 @app.get("/healthz")
@@ -76,10 +138,16 @@ async def upload_document(
     request: Request,
     file: UploadFile,
     workspace: str = Header(default="default", alias="X-Workspace"),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
     settings = get_settings()
     data = await file.read()
-    request_id = request.headers.get("x-request-id", f"req_{uuid.uuid4().hex[:12]}")
+    request_id = _request_id(request)
+
+    if idempotency_key and idempotency_key in _IDEMPOTENCY_CACHE:
+        cached = _IDEMPOTENCY_CACHE[idempotency_key]
+        return JSONResponse(status_code=202, content=cached)
+
     try:
         info = validate_upload(
             file.filename or "upload",
@@ -140,12 +208,15 @@ async def upload_document(
 
     store.put(source_key, data, content_type=info.mime_type)
 
-    return {
+    result = {
         "processing_run_id": run_id,
         "document_id": doc_id,
         "status": "queued",
         "status_url": f"/api/v1/runs/{run_id}",
     }
+    if idempotency_key:
+        _IDEMPOTENCY_CACHE[idempotency_key] = result
+    return result
 
 
 @app.get("/api/v1/documents")
@@ -157,6 +228,11 @@ def get_documents(
     with get_session() as session:
         ws = ensure_workspace(session, workspace)
         docs = list_documents(session, ws.id, limit=limit, offset=offset)
+        total = session.scalar(
+            select(func.count()).select_from(Document).where(
+                Document.workspace_id == ws.id, Document.deleted_at.is_(None)
+            )
+        ) or 0
         return {
             "items": [
                 {
@@ -169,6 +245,8 @@ def get_documents(
             ],
             "limit": limit,
             "offset": offset,
+            "total": total,
+            "has_more": (offset + limit) < total,
         }
 
 
@@ -198,7 +276,6 @@ def delete_document(
     document_id: str,
     workspace: str = Header(default="default", alias="X-Workspace"),
 ):
-    from datetime import datetime, timezone
     with get_session() as session:
         ws = ensure_workspace(session, workspace)
         doc = get_document(session, document_id, ws.id)
@@ -268,9 +345,17 @@ def run_page(
 @app.post("/api/v1/documents/{document_id}/process", status_code=202)
 def reprocess(
     document_id: str,
+    request: Request,
     workspace: str = Header(default="default", alias="X-Workspace"),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    pipeline_profile: str | None = None,
 ):
+    if idempotency_key and idempotency_key in _IDEMPOTENCY_CACHE:
+        cached = _IDEMPOTENCY_CACHE[idempotency_key]
+        return JSONResponse(status_code=202, content=cached)
+
     settings = get_settings()
+    profile = pipeline_profile or settings.default_pipeline_profile
     with get_session() as session:
         ws = ensure_workspace(session, workspace)
         doc = get_document(session, document_id, ws.id)
@@ -283,7 +368,7 @@ def reprocess(
             id=f"run_{uuid.uuid4().hex[:16]}",
             document_version_id=version.id,
             workspace_id=ws.id,
-            pipeline_profile=settings.default_pipeline_profile,
+            pipeline_profile=profile,
             engine_name="pipeline",
             engine_version="0.1.0",
             status="queued",
@@ -292,7 +377,10 @@ def reprocess(
         session.add(run)
         session.flush()
         run_id = run.id
-    return {"processing_run_id": run_id, "status": "queued", "status_url": f"/api/v1/runs/{run_id}"}
+    result = {"processing_run_id": run_id, "status": "queued", "status_url": f"/api/v1/runs/{run_id}"}
+    if idempotency_key:
+        _IDEMPOTENCY_CACHE[idempotency_key] = result
+    return result
 
 
 @app.get("/api/v1/runs/{run_id}")
@@ -351,16 +439,18 @@ def run_export(
         arts = {a.artifact_type: a.object_key for a in artifacts_for_run(session, run_id)}
         if "markdown" not in arts and format in ("md", "markdown"):
             raise HTTPException(status_code=409, detail="export_not_ready")
+        if "canonical_document" not in arts and format in ("json", "txt"):
+            raise HTTPException(status_code=409, detail="export_not_ready")
     store = _store()
     if format in ("md", "markdown"):
         return Response(content=store.get(arts["markdown"]), media_type="text/markdown")
     if format == "json":
         return Response(content=store.get(arts["canonical_document"]), media_type="application/json")
     from opendoc_ai.export.json_export import from_json
-    from opendoc_ai.export.markdown import to_markdown
+    from opendoc_ai.export.text import canonical_to_text
 
     doc = from_json(store.get(arts["canonical_document"]))
-    return Response(content=to_markdown(doc), media_type="text/plain")
+    return Response(content=canonical_to_text(doc), media_type="text/plain")
 
 
 @app.get("/api/v1/runs/{run_id}/artifacts")
@@ -375,7 +465,7 @@ def run_artifacts(
             raise HTTPException(status_code=404, detail="run_not_found")
         return {
             "items": [
-                {"artifact_type": a.artifact_type, "object_key": a.object_key, "mime_type": a.mime_type}
+                {"artifact_type": a.artifact_type, "mime_type": a.mime_type, "size_bytes": a.size_bytes}
                 for a in artifacts_for_run(session, run_id)
             ]
         }

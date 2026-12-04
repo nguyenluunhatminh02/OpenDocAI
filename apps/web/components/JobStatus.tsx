@@ -8,6 +8,7 @@ const POLL_INTERVAL_MS = 1500;
 /** Statuses after which the backend will not report further progress. */
 const TERMINAL_STATUSES = new Set([
   'succeeded',
+  'review_required',
   'completed',
   'done',
   'failed',
@@ -42,6 +43,7 @@ function isTerminal(status: string): boolean {
 function toneFor(status: string): StatusTone {
   const normalized = status.toLowerCase();
   if (['succeeded', 'completed', 'done'].includes(normalized)) return 'success';
+  if (['review_required'].includes(normalized)) return 'active';
   if (['failed', 'error', 'cancelled', 'canceled'].includes(normalized)) return 'error';
   if (['running', 'processing', 'in_progress'].includes(normalized)) return 'active';
   return 'pending';

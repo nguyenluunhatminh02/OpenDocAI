@@ -5,17 +5,26 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import JobStatus from '@/components/JobStatus';
 import PageViewer from '@/components/PageViewer';
+import ElementInspector from '@/components/ElementInspector';
+import ExportButtons from '@/components/ExportButtons';
+import WarningsPanel from '@/components/WarningsPanel';
 import TableReview, {
   type TableCellData,
   type TableElementData,
 } from '@/components/TableReview';
+import type {
+  CanonicalDocument,
+  Element,
+  Page,
+  Warning,
+} from '@/lib/types';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? 'http://localhost:8000';
 const POLL_INTERVAL_MS = 1500;
 
-/** Statuses after which the backend will not report further progress. */
 const TERMINAL_STATUSES = new Set([
   'succeeded',
+  'review_required',
   'completed',
   'done',
   'failed',
@@ -24,7 +33,7 @@ const TERMINAL_STATUSES = new Set([
   'canceled',
 ]);
 
-const SUCCESS_STATUSES = new Set(['succeeded', 'completed', 'done']);
+const SUCCESS_STATUSES = new Set(['succeeded', 'review_required', 'completed', 'done']);
 
 function isTerminal(status: string): boolean {
   return TERMINAL_STATUSES.has(status.toLowerCase());
@@ -34,85 +43,22 @@ function isSuccess(status: string): boolean {
   return SUCCESS_STATUSES.has(status.toLowerCase());
 }
 
-interface RunProgress {
-  completed_pages: number;
-  total_pages: number;
-}
-
 interface RunStatusResponse {
   processing_run_id: string;
   status: string;
   stage: string | null;
-  progress: RunProgress | null;
+  progress: { completed_pages: number; total_pages: number } | null;
   error_code: string | null;
+  error_message: string | null;
 }
 
-interface ResultBBox {
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
-  coordinate_space?: string;
-  origin?: string;
-}
-
-interface ResultElement {
-  id: string;
-  type: string;
-  text?: string;
-  reading_order?: number;
-  bbox?: ResultBBox | null;
-  confidence?: number | { value?: number | null } | null;
-  cells?: unknown;
-}
-
-interface ResultPage {
-  page_number: number;
-  width: number;
-  height: number;
-  elements?: ResultElement[] | null;
-}
-
-interface RunResult {
-  schema_version: string;
-  document?: { source_name?: string; page_count?: number } | null;
-  processing?: { processing_run_id?: string; engine?: string } | null;
-  pages?: ResultPage[] | null;
-}
-
-/** Shape expected by <PageViewer />. */
-interface ViewerElement {
-  id: string;
-  type: string;
-  text?: string;
-  reading_order?: number;
-  bbox?: ResultBBox;
-  confidence?: number;
-}
-
-interface ViewerPage {
-  page_number: number;
-  width: number;
-  height: number;
-  elements: ViewerElement[];
-}
-
-interface TableEntry {
-  key: string;
-  pageNumber: number;
-  element: TableElementData;
+interface PageFetchState {
+  page: Page | null;
+  loading: boolean;
+  error: string | null;
 }
 
 type ResultState = 'idle' | 'loading' | 'ready' | 'error';
-
-function normalizeConfidence(value: unknown): number | undefined {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (value && typeof value === 'object' && 'value' in value) {
-    const inner = (value as { value?: unknown }).value;
-    if (typeof inner === 'number' && Number.isFinite(inner)) return inner;
-  }
-  return undefined;
-}
 
 function normalizeCells(value: unknown): TableCellData[] {
   if (!Array.isArray(value)) return [];
@@ -141,97 +87,20 @@ function normalizeCells(value: unknown): TableCellData[] {
   return cells;
 }
 
-/**
- * <PageViewer /> positions boxes as fractions of the page (0..1). Bboxes that
- * declare a point/pixel coordinate space are scaled down using the page size so
- * they land in the same space; anything else is passed through.
- */
-function normalizeBBox(
-  value: ResultBBox | null | undefined,
-  width: number,
-  height: number,
-): ResultBBox | undefined {
-  if (!value) return undefined;
-  const { x0, y0, x1, y1 } = value;
-  if (
-    !Number.isFinite(x0) ||
-    !Number.isFinite(y0) ||
-    !Number.isFinite(x1) ||
-    !Number.isFinite(y1)
-  ) {
-    return undefined;
-  }
-
-  const space = (value.coordinate_space ?? '').toLowerCase();
-  const isFractional = space === '' || space.includes('normalized_0_1');
-  if (!isFractional && width > 0 && height > 0) {
-    const scaleX = 1 / width;
-    const scaleY = 1 / height;
-    return {
-      x0: x0 * scaleX,
-      y0: y0 * scaleY,
-      x1: x1 * scaleX,
-      y1: y1 * scaleY,
-      coordinate_space: value.coordinate_space,
-      origin: value.origin,
-    };
-  }
-
-  return { ...value };
-}
-
-function toViewerPage(page: ResultPage): ViewerPage {
-  const width = Number.isFinite(page.width) ? page.width : 0;
-  const height = Number.isFinite(page.height) ? page.height : 0;
-  const sourceElements = Array.isArray(page.elements) ? page.elements : [];
-
-  const elements: ViewerElement[] = sourceElements.map((element) => {
-    const viewerElement: ViewerElement = {
-      id: element.id,
-      type: element.type,
-    };
-    if (typeof element.text === 'string') viewerElement.text = element.text;
-    if (typeof element.reading_order === 'number') {
-      viewerElement.reading_order = element.reading_order;
-    }
-    const bbox = normalizeBBox(element.bbox, width, height);
-    if (bbox) viewerElement.bbox = bbox;
-    const confidence = normalizeConfidence(element.confidence);
-    if (confidence !== undefined) viewerElement.confidence = confidence;
-    return viewerElement;
-  });
-
-  return {
-    page_number: page.page_number,
-    width,
-    height,
-    elements,
-  };
-}
-
-function tablesForPage(page: ResultPage): TableEntry[] {
-  const sourceElements = Array.isArray(page.elements) ? page.elements : [];
-  const entries: TableEntry[] = [];
-
-  for (const element of sourceElements) {
-    if (element.type.toLowerCase() !== 'table') continue;
-    const cells = normalizeCells(element.cells);
+function tablesForPage(page: Page): { key: string; element: TableElementData }[] {
+  const entries: { key: string; element: TableElementData }[] = [];
+  for (const el of page.elements) {
+    if (el.type !== 'table') continue;
+    const cells = normalizeCells(el.cells);
     if (cells.length === 0) continue;
-
     const tableElement: TableElementData = {
-      id: element.id,
-      type: element.type,
+      id: el.id,
+      type: el.type,
       cells,
     };
-    if (typeof element.text === 'string') tableElement.text = element.text;
-
-    entries.push({
-      key: `${page.page_number}-${element.id}`,
-      pageNumber: page.page_number,
-      element: tableElement,
-    });
+    if (el.text) tableElement.text = el.text;
+    entries.push({ key: `${page.page_number}-${el.id}`, element: tableElement });
   }
-
   return entries;
 }
 
@@ -244,46 +113,49 @@ export default function RunPage() {
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
 
-  const [result, setResult] = useState<RunResult | null>(null);
+  const [result, setResult] = useState<CanonicalDocument | null>(null);
   const [resultState, setResultState] = useState<ResultState>('idle');
   const [resultError, setResultError] = useState<string | null>(null);
 
-  /** Incremented by the retry action to restart the status poll. */
   const [reloadToken, setReloadToken] = useState(0);
+
+  const [selectedPageNum, setSelectedPageNum] = useState(1);
+  const [pageFetch, setPageFetch] = useState<PageFetchState>({
+    page: null,
+    loading: false,
+    error: null,
+  });
+
+  const [selectedElement, setSelectedElement] = useState<Element | null>(null);
 
   const fetchResult = useCallback(
     async (signal?: AbortSignal) => {
       if (!runId) return;
       setResultState('loading');
       setResultError(null);
-
       try {
         const response = await fetch(
           `${API_BASE}/api/v1/runs/${encodeURIComponent(runId)}/result`,
           { signal, cache: 'no-store' },
         );
-
         if (!response.ok) {
-          throw new Error(
-            `Result request failed with status ${response.status}`,
-          );
+          throw new Error(`Result request failed with status ${response.status}`);
         }
-
-        const data = (await response.json()) as RunResult;
+        const data = (await response.json()) as CanonicalDocument;
         if (!data || !Array.isArray(data.pages)) {
           throw new Error('Malformed result payload: expected a pages array.');
         }
-
         if (signal?.aborted) return;
         setResult(data);
         setResultState('ready');
+        if (data.pages.length > 0) {
+          setSelectedPageNum(data.pages[0].page_number);
+        }
       } catch (cause) {
         if (signal?.aborted) return;
         setResult(null);
         setResultError(
-          cause instanceof Error
-            ? cause.message
-            : 'Unable to load the run result.',
+          cause instanceof Error ? cause.message : 'Unable to load the run result.',
         );
         setResultState('error');
       }
@@ -311,13 +183,9 @@ export default function RunPage() {
           `${API_BASE}/api/v1/runs/${encodeURIComponent(runId)}`,
           { signal: controller.signal, cache: 'no-store' },
         );
-
         if (!response.ok) {
-          throw new Error(
-            `Status request failed with status ${response.status}`,
-          );
+          throw new Error(`Status request failed with status ${response.status}`);
         }
-
         const data = (await response.json()) as RunStatusResponse;
         if (stopped || controller.signal.aborted) return;
 
@@ -348,7 +216,6 @@ export default function RunPage() {
             : 'Unable to reach the run status endpoint.',
         );
         setStatusLoading(false);
-        // Keep polling: transient errors may resolve on the next tick.
       }
 
       if (stopped || controller.signal.aborted) return;
@@ -364,20 +231,54 @@ export default function RunPage() {
     };
   }, [runId, fetchResult, reloadToken]);
 
-  const viewerPages = useMemo(
-    () => (Array.isArray(result?.pages) ? result!.pages!.map(toViewerPage) : []),
-    [result],
+  const fetchPage = useCallback(
+    async (pageNum: number, signal?: AbortSignal) => {
+      if (!runId) return;
+      setPageFetch({ page: null, loading: true, error: null });
+      try {
+        const response = await fetch(
+          `${API_BASE}/api/v1/runs/${encodeURIComponent(runId)}/pages/${pageNum}`,
+          {
+            signal,
+            cache: 'no-store',
+            headers: { 'X-Workspace': 'default' },
+          },
+        );
+        if (!response.ok) {
+          throw new Error(`Page request failed with status ${response.status}`);
+        }
+        const data = (await response.json()) as { page: Page };
+        if (signal?.aborted) return;
+        setPageFetch({ page: data.page, loading: false, error: null });
+      } catch (cause) {
+        if (signal?.aborted) return;
+        setPageFetch({
+          page: null,
+          loading: false,
+          error:
+            cause instanceof Error ? cause.message : 'Unable to load page.',
+        });
+      }
+    },
+    [runId],
   );
 
-  const tables = useMemo(
-    () =>
-      Array.isArray(result?.pages)
-        ? result!.pages!.flatMap(tablesForPage)
-        : [],
-    [result],
-  );
+  useEffect(() => {
+    if (!runId || resultState !== 'ready') return;
+    const controller = new AbortController();
+    void fetchPage(selectedPageNum, controller.signal);
+    setSelectedElement(null);
+    return () => controller.abort();
+  }, [runId, resultState, selectedPageNum, fetchPage]);
 
-  const exportUrl = `${API_BASE}/api/v1/runs/${encodeURIComponent(runId)}/export?format=md`;
+  const pageCount = result?.pages?.length ?? 0;
+  const warnings: Warning[] = result?.warnings ?? [];
+  const qualityStatus = status?.status ?? '';
+
+  const currentPageTables = useMemo(() => {
+    if (!pageFetch.page) return [];
+    return tablesForPage(pageFetch.page);
+  }, [pageFetch.page]);
 
   const terminal = status !== null && isTerminal(status.status);
   const succeeded = status !== null && isSuccess(status.status);
@@ -392,6 +293,10 @@ export default function RunPage() {
   const handleRetryResult = useCallback(() => {
     void fetchResult();
   }, [fetchResult]);
+
+  const handleSelectElement = useCallback((element: Element | null) => {
+    setSelectedElement(element);
+  }, []);
 
   return (
     <main className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
@@ -408,17 +313,7 @@ export default function RunPage() {
           </p>
         </div>
 
-        {showResult ? (
-          <a
-            href={exportUrl}
-            download={`run-${runId}.md`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center rounded-md bg-[hsl(var(--color-primary))] px-4 py-2 text-sm font-medium text-[hsl(var(--color-primary-foreground))] transition-colors hover:bg-[hsl(var(--color-primary-hover))]"
-          >
-            Download Markdown
-          </a>
-        ) : null}
+        {showResult && <ExportButtons runId={runId} />}
       </div>
 
       {!runId ? (
@@ -520,7 +415,7 @@ export default function RunPage() {
                 <dt className="text-[hsl(var(--color-muted-foreground))]">
                   Document
                 </dt>
-                <dd className="mt-1 font-medium break-all">
+                <dd className="mt-1 break-all font-medium">
                   {result.document?.source_name ?? 'Unknown'}
                 </dd>
               </div>
@@ -528,7 +423,7 @@ export default function RunPage() {
                 <dt className="text-[hsl(var(--color-muted-foreground))]">
                   Pages
                 </dt>
-                <dd className="mt-1 font-medium">{viewerPages.length}</dd>
+                <dd className="mt-1 font-medium">{pageCount}</dd>
               </div>
               <div className="surface p-3">
                 <dt className="text-[hsl(var(--color-muted-foreground))]">
@@ -541,33 +436,87 @@ export default function RunPage() {
             </dl>
           </section>
 
+          <WarningsPanel warnings={warnings} qualityStatus={qualityStatus} />
+
           <section aria-labelledby="result-pages">
-            <h2 id="result-pages" className="text-lg font-semibold">
-              Pages
-            </h2>
-            {viewerPages.length === 0 ? (
-              <p className="mt-3 text-sm text-[hsl(var(--color-muted-foreground))]">
+            <div className="flex items-center justify-between">
+              <h2 id="result-pages" className="text-lg font-semibold">
+                Pages
+              </h2>
+              {pageCount > 1 && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={selectedPageNum <= 1}
+                    onClick={() => setSelectedPageNum((p) => Math.max(1, p - 1))}
+                    className="rounded border border-[hsl(var(--color-border))] px-2 py-1 text-xs font-medium hover:bg-[hsl(var(--color-surface-muted))] disabled:opacity-40"
+                  >
+                    &larr; Prev
+                  </button>
+                  <span className="text-xs text-[hsl(var(--color-muted-foreground))]">
+                    Page {selectedPageNum} / {pageCount}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={selectedPageNum >= pageCount}
+                    onClick={() =>
+                      setSelectedPageNum((p) => Math.min(pageCount, p + 1))
+                    }
+                    className="rounded border border-[hsl(var(--color-border))] px-2 py-1 text-xs font-medium hover:bg-[hsl(var(--color-surface-muted))] disabled:opacity-40"
+                  >
+                    Next &rarr;
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {pageFetch.loading ? (
+              <p className="mt-4 text-sm text-[hsl(var(--color-muted-foreground))]">
+                Loading page&hellip;
+              </p>
+            ) : pageFetch.error ? (
+              <p className="mt-4 text-sm text-[hsl(var(--color-danger))]">
+                {pageFetch.error}
+              </p>
+            ) : pageFetch.page ? (
+              <div className="mt-4 grid gap-6 lg:grid-cols-[1fr_320px]">
+                <PageViewer
+                  page={pageFetch.page}
+                  selectedElementId={selectedElement?.id ?? null}
+                  onSelectElement={handleSelectElement}
+                />
+                <div className="space-y-4">
+                  {selectedElement ? (
+                    <ElementInspector
+                      element={selectedElement}
+                      runId={runId}
+                      onClose={() => setSelectedElement(null)}
+                    />
+                  ) : (
+                    <div className="surface p-4 text-sm text-[hsl(var(--color-muted-foreground))]">
+                      Click an element on the page to inspect its text, type,
+                      confidence, and provenance.
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <p className="mt-4 text-sm text-[hsl(var(--color-muted-foreground))]">
                 No pages were returned for this run.
               </p>
-            ) : (
-              <div className="mt-4 space-y-10">
-                {viewerPages.map((page) => (
-                  <PageViewer key={page.page_number} page={page} />
-                ))}
-              </div>
             )}
           </section>
 
-          {tables.length > 0 ? (
+          {currentPageTables.length > 0 ? (
             <section aria-labelledby="result-tables">
               <h2 id="result-tables" className="text-lg font-semibold">
                 Tables
               </h2>
               <div className="mt-4 space-y-8">
-                {tables.map((entry) => (
+                {currentPageTables.map((entry) => (
                   <div key={entry.key}>
                     <h3 className="mb-2 text-sm font-medium text-[hsl(var(--color-muted-foreground))]">
-                      Table {entry.element.id} &middot; page {entry.pageNumber}
+                      Table {entry.element.id} &middot; page {selectedPageNum}
                     </h3>
                     <TableReview element={entry.element} runId={runId} />
                   </div>

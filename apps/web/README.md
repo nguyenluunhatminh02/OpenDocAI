@@ -1,14 +1,15 @@
 # OpenDoc AI — Web UI
 
 Next.js 14 (App Router) + React 18 + Tailwind CSS front end for the OpenDoc AI
-control plane. It lets a user upload a document, watch its processing run, view
-extracted pages with bounding-box overlays, review table cells, and export the
-result. It is a thin client over the FastAPI service — all document state lives
-in the backend.
+control plane. Upload a document, watch its processing run, view extracted pages
+with bounding-box overlays, inspect elements, review corrections, and export the
+result.
 
-> **Status: functional scaffold.** Upload, document list, and the run-detail
-> view (status polling, bbox overlay, table review, export link) are implemented.
-> A dedicated document-detail route is not; see [Known gaps](#known-gaps).
+> **Status: functional scaffold with review features.** Upload, document list,
+document detail (runs list), run detail (status polling, page image viewer,
+bbox overlay, element inspector, export, warnings, table review) are
+implemented. A thin client over the FastAPI service — all document state lives
+in the backend.
 
 ---
 
@@ -70,10 +71,8 @@ npm run start
 | Route | File | What it does |
 |---|---|---|
 | `/` | `app/page.tsx` | Server-rendered document list + upload dropzone |
-| `/runs/[id]` | `app/runs/[id]/page.tsx` | Run status, page browser with bbox overlays, table review, export |
-
-> The home page currently links each document to `/documents/{id}`, but only
-> the `/runs/[id]` route exists. See [Known gaps](#known-gaps).
+| `/documents/[id]` | `app/documents/[id]/page.tsx` | Document detail: metadata, runs list, re-process |
+| `/runs/[id]` | `app/runs/[id]/page.tsx` | Run status, page viewer with bbox overlays, element inspector, table review, export, warnings |
 
 ### Components (`components/`)
 
@@ -81,10 +80,18 @@ npm run start
   `XMLHttpRequest` (real progress bar), posts multipart `file` to
   `POST /api/v1/documents`, then navigates to `/runs/{processing_run_id}`.
 - **`JobStatus.tsx`** — polls `GET /api/v1/runs/{id}` every ~1.5 s until a
-  terminal status, showing status, stage, and page progress.
-- **`PageViewer.tsx`** — renders one page and positions each element's bbox as
-  fractions of the page (0..1), color-coded by element type. Bboxes are treated
-  as normalized coordinates.
+  terminal status (including `review_required`), showing status, stage, and
+  page progress.
+- **`PageViewer.tsx`** — renders one page with optional background image and
+  positions each element's bbox as fractions of the page (0..1), color-coded
+  by element type. Supports element selection callbacks.
+- **`ElementInspector.tsx`** — shows text, type, confidence, provenance, bbox,
+  and reading order for a selected element. Includes a review correction form
+  that POSTs to `/api/v1/runs/{id}/review`.
+- **`ExportButtons.tsx`** — download buttons for JSON, Markdown, and TXT
+  exports via `GET /api/v1/runs/{id}/export?format=...`.
+- **`WarningsPanel.tsx`** — displays run warnings and `review_required`
+  quality status banner.
 - **`TableReview.tsx`** — renders a table element's cells into a real grid
   (honouring `row_span` / `column_span`) and can save a cell correction via
   `POST /api/v1/runs/{id}/review`.
@@ -105,16 +112,17 @@ UploadDropzone ──POST /api/v1/documents──▶ API ──queue──▶ wo
       └─▶ router.push(`/runs/${run_id}`)                     ▼
                                             artifacts in object store
 /runs/[id] page
-  ├─ JobStatus    → GET /api/v1/runs/{id}          (poll)
-  ├─ result fetch → GET /api/v1/runs/{id}/result   (canonical JSON)
-  ├─ TableReview  → POST /api/v1/runs/{id}/review  (cell edits)
-  └─ export link  → GET /api/v1/runs/{id}/export?format=md
+  ├─ JobStatus        → GET /api/v1/runs/{id}              (poll)
+  ├─ result fetch     → GET /api/v1/runs/{id}/result       (canonical JSON)
+  ├─ page fetch       → GET /api/v1/runs/{id}/pages/{n}    (per-page viewer)
+  ├─ ElementInspector → POST /api/v1/runs/{id}/review      (corrections)
+  ├─ TableReview      → POST /api/v1/runs/{id}/review      (cell edits)
+  └─ ExportButtons    → GET /api/v1/runs/{id}/export?format=md|json|txt
 ```
 
-The bbox overlay assumes `normalized_0_1` coordinates, which is what the
-pipeline emits. If you switch an engine to `page_points_top_left`, denormalize
-with each `Page.width` / `Page.height` before rendering (see the coordinate
-rules in the root README).
+The bbox overlay normalizes coordinates: `normalized_0_1` values are used
+directly; `page_points_top_left` values are divided by `Page.width` /
+`Page.height` before rendering (see the coordinate rules in the root README).
 
 ---
 
@@ -136,19 +144,15 @@ automatically (see the root `docker-compose.yml`).
 
 ---
 
-## Known gaps
+## Known limitations
 
-These are honest limitations of the current scaffold, not bugs to work around:
-
-- **Document detail route missing.** `app/page.tsx` links to
-  `/documents/{document_id}`, but there is no `app/documents/[id]` route; the
-  implemented detail view lives at `/runs/[id]`. Either add the documents route
-  or change the link to the document's latest run.
-- **Overlay needs rendered page images.** `PageViewer` draws boxes on a blank
-  page surface. Wiring `Page.rendered_image_key` to a served page image is a
-  follow-up (the pipeline does not yet persist page PNGs).
-- **Export is markdown only from the UI.** The API also supports
-  `format=json` and `format=txt`; the run page exposes `format=md`.
+- **Page images are not persisted by the pipeline.** The `PageViewer` supports
+  a background image via `imageUrl` prop, but the current pipeline does not
+  write rendered page PNGs to the object store, so pages render as blank
+  surfaces with bbox overlays only.
+- **Export `txt` uses Markdown renderer.** The backend `txt` format currently
+  calls `to_markdown()` and returns it as `text/plain`; a dedicated plain-text
+  renderer exists but is not yet wired into the endpoint.
 
 ---
 

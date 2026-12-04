@@ -1,51 +1,38 @@
 'use client';
 
 import { useState } from 'react';
+import type { Page, Element } from '@/lib/types';
 
-export interface BBox {
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
-  coordinate_space?: string;
-  origin?: string;
-}
-
-export interface PageElement {
-  id: string;
-  type: string;
-  text?: string;
-  reading_order?: number;
-  bbox?: BBox;
-  confidence?: number;
-}
-
-export interface Page {
-  page_number: number;
-  width: number;
-  height: number;
-  elements: PageElement[];
-}
-
-interface PageViewerProps {
+export interface PageViewerProps {
   page: Page;
+  imageUrl?: string | null;
+  selectedElementId?: string | null;
+  onSelectElement?: (element: Element | null) => void;
 }
 
 const TYPE_COLORS: Record<string, string> = {
-  text: 'bg-blue-500/20 border-blue-500',
-  heading: 'bg-purple-500/20 border-purple-500',
+  title: 'bg-purple-500/20 border-purple-500',
+  section_heading: 'bg-purple-400/20 border-purple-400',
   paragraph: 'bg-green-500/20 border-green-500',
-  table: 'bg-orange-500/20 border-orange-500',
-  image: 'bg-pink-500/20 border-pink-500',
-  figure: 'bg-pink-500/20 border-pink-500',
   list: 'bg-cyan-500/20 border-cyan-500',
-  code: 'bg-yellow-500/20 border-yellow-500',
+  list_item: 'bg-cyan-400/20 border-cyan-400',
+  table: 'bg-orange-500/20 border-orange-500',
+  table_row: 'bg-orange-400/15 border-orange-400',
+  table_cell: 'bg-orange-300/15 border-orange-300',
+  figure: 'bg-pink-500/20 border-pink-500',
+  image: 'bg-pink-400/20 border-pink-400',
+  caption: 'bg-indigo-400/20 border-indigo-400',
   formula: 'bg-red-500/20 border-red-500',
-  default: 'bg-gray-500/20 border-gray-500',
+  header: 'bg-gray-400/20 border-gray-400',
+  footer: 'bg-gray-400/20 border-gray-400',
+  footnote: 'bg-yellow-500/20 border-yellow-500',
+  page_number: 'bg-gray-300/20 border-gray-300',
+  key_value: 'bg-teal-500/20 border-teal-500',
+  unknown: 'bg-gray-500/20 border-gray-500',
 };
 
 function getColorForType(type: string): string {
-  return TYPE_COLORS[type.toLowerCase()] || TYPE_COLORS.default;
+  return TYPE_COLORS[type] ?? TYPE_COLORS.unknown;
 }
 
 function clamp(value: number, min = 0, max = 1): number {
@@ -53,34 +40,41 @@ function clamp(value: number, min = 0, max = 1): number {
   return Math.min(max, Math.max(min, value));
 }
 
-export default function PageViewer({ page }: PageViewerProps) {
-  const [hoveredElement, setHoveredElement] = useState<string | null>(null);
-  const [selectedElement, setSelectedElement] = useState<string | null>(null);
+export default function PageViewer({
+  page,
+  imageUrl,
+  selectedElementId,
+  onSelectElement,
+}: PageViewerProps) {
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
 
-  // Guard against missing/invalid dimensions; fall back to a 4:3 page.
   const width = page.width > 0 ? page.width : 3;
   const height = page.height > 0 ? page.height : 4;
   const paddingBottom = `${(height / width) * 100}%`;
 
   const positionedElements = page.elements.filter(
-    (element): element is PageElement & { bbox: BBox } =>
+    (el): el is Element =>
       Boolean(
-        element.bbox &&
-          Number.isFinite(element.bbox.x0) &&
-          Number.isFinite(element.bbox.y0) &&
-          Number.isFinite(element.bbox.x1) &&
-          Number.isFinite(element.bbox.y1),
+        el.bbox &&
+          Number.isFinite(el.bbox.x0) &&
+          Number.isFinite(el.bbox.y0) &&
+          Number.isFinite(el.bbox.x1) &&
+          Number.isFinite(el.bbox.y1),
       ),
   );
   const unpositionedCount = page.elements.length - positionedElements.length;
 
-  const handleElementClick = (id: string) => {
-    setSelectedElement(selectedElement === id ? null : id);
+  const handleClick = (element: Element) => {
+    if (selectedElementId === element.id) {
+      onSelectElement?.(null);
+    } else {
+      onSelectElement?.(element);
+    }
   };
 
   return (
-    <div className="w-full max-w-4xl mx-auto">
-      <div className="mb-4 text-sm text-[hsl(var(--color-muted-foreground))]">
+    <div className="w-full">
+      <div className="mb-2 text-xs text-[hsl(var(--color-muted-foreground))]">
         Page {page.page_number} &bull; {page.width} &times; {page.height} &bull;{' '}
         {page.elements.length} elements
         {unpositionedCount > 0 && (
@@ -91,26 +85,45 @@ export default function PageViewer({ page }: PageViewerProps) {
       </div>
 
       <div
-        className="relative w-full surface overflow-hidden"
+        className="relative w-full overflow-hidden rounded-lg border border-[hsl(var(--color-border))] bg-white shadow-sm"
         style={{ paddingBottom }}
       >
-        {/* Page background */}
-        <div className="absolute inset-0 bg-white dark:bg-gray-900" />
+        {imageUrl ? (
+          <img
+            src={imageUrl}
+            alt={`Page ${page.page_number}`}
+            className="absolute inset-0 h-full w-full object-contain"
+          />
+        ) : (
+          <div className="absolute inset-0 bg-white" />
+        )}
 
-        {/* Elements overlay */}
         {positionedElements.map((element) => {
           const { bbox } = element;
-          const x0 = clamp(bbox.x0);
-          const y0 = clamp(bbox.y0);
-          const x1 = clamp(bbox.x1);
-          const y1 = clamp(bbox.y1);
+          const isNormalized =
+            bbox.coordinate_space === 'normalized_0_1' ||
+            !bbox.coordinate_space;
+
+          let x0: number, y0: number, x1: number, y1: number;
+          if (isNormalized) {
+            x0 = clamp(bbox.x0);
+            y0 = clamp(bbox.y0);
+            x1 = clamp(bbox.x1);
+            y1 = clamp(bbox.y1);
+          } else {
+            x0 = clamp(bbox.x0 / width);
+            y0 = clamp(bbox.y0 / height);
+            x1 = clamp(bbox.x1 / width);
+            y1 = clamp(bbox.y1 / height);
+          }
+
           const left = `${x0 * 100}%`;
           const top = `${y0 * 100}%`;
           const boxWidth = `${Math.max(0, x1 - x0) * 100}%`;
           const boxHeight = `${Math.max(0, y1 - y0) * 100}%`;
 
-          const isHovered = hoveredElement === element.id;
-          const isSelected = selectedElement === element.id;
+          const isHovered = hoveredId === element.id;
+          const isSelected = selectedElementId === element.id;
           const colorClass = getColorForType(element.type);
           const ringClass = isSelected
             ? 'ring-2 ring-[hsl(var(--color-primary))]'
@@ -121,16 +134,11 @@ export default function PageViewer({ page }: PageViewerProps) {
           return (
             <div
               key={element.id}
-              className={`absolute border-2 rounded-sm cursor-pointer transition-shadow ${colorClass} ${ringClass}`}
-              style={{
-                left,
-                top,
-                width: boxWidth,
-                height: boxHeight,
-              }}
-              onMouseEnter={() => setHoveredElement(element.id)}
-              onMouseLeave={() => setHoveredElement(null)}
-              onClick={() => handleElementClick(element.id)}
+              className={`absolute cursor-pointer rounded-sm border-2 transition-shadow ${colorClass} ${ringClass}`}
+              style={{ left, top, width: boxWidth, height: boxHeight }}
+              onMouseEnter={() => setHoveredId(element.id)}
+              onMouseLeave={() => setHoveredId(null)}
+              onClick={() => handleClick(element)}
               role="button"
               tabIndex={0}
               aria-pressed={isSelected}
@@ -138,76 +146,25 @@ export default function PageViewer({ page }: PageViewerProps) {
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  handleElementClick(element.id);
+                  handleClick(element);
                 }
               }}
             >
-              {/* Tooltip on hover */}
               {(isHovered || isSelected) && element.text && (
-                <div className="absolute left-0 bottom-full mb-2 px-3 py-2 bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 text-xs rounded shadow-lg max-w-xs break-words z-10 pointer-events-none">
-                  <div className="font-semibold mb-1">
-                    {element.type}
-                    {element.confidence !== undefined && (
-                      <span className="ml-2 opacity-75">
-                        ({(element.confidence * 100).toFixed(1)}%)
-                      </span>
-                    )}
-                  </div>
-                  <div className="line-clamp-3">{element.text}</div>
+                <div className="pointer-events-none absolute bottom-full left-0 z-10 mb-1 max-w-xs rounded bg-gray-900 px-2 py-1 text-xs text-white shadow-lg">
+                  <span className="font-semibold">{element.type}</span>
+                  {element.confidence?.value != null && (
+                    <span className="ml-1 opacity-75">
+                      ({(element.confidence.value * 100).toFixed(0)}%)
+                    </span>
+                  )}
+                  <div className="mt-0.5 line-clamp-2">{element.text}</div>
                 </div>
               )}
             </div>
           );
         })}
       </div>
-
-      {/* Selected element details */}
-      {selectedElement && (
-        <div className="mt-4 p-4 surface">
-          {(() => {
-            const element = page.elements.find((e) => e.id === selectedElement);
-            if (!element) return null;
-            return (
-              <div>
-                <h3 className="text-lg font-semibold mb-2">Element Details</h3>
-                <div className="space-y-2 text-sm">
-                  <div>
-                    <span className="font-medium">Type:</span> {element.type}
-                  </div>
-                  {element.text && (
-                    <div>
-                      <span className="font-medium">Text:</span>
-                      <p className="mt-1 p-2 bg-[hsl(var(--color-surface-muted))] rounded break-words">
-                        {element.text}
-                      </p>
-                    </div>
-                  )}
-                  {element.confidence !== undefined &&
-                    Number.isFinite(element.confidence) && (
-                      <div>
-                        <span className="font-medium">Confidence:</span>{' '}
-                        {(element.confidence * 100).toFixed(1)}%
-                      </div>
-                    )}
-                  {element.bbox && (
-                    <div>
-                      <span className="font-medium">BBox:</span> (
-                      {element.bbox.x0.toFixed(3)}, {element.bbox.y0.toFixed(3)}) &rarr; (
-                      {element.bbox.x1.toFixed(3)}, {element.bbox.y1.toFixed(3)})
-                    </div>
-                  )}
-                  {element.reading_order !== undefined && (
-                    <div>
-                      <span className="font-medium">Reading Order:</span>{' '}
-                      {element.reading_order}
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })()}
-        </div>
-      )}
     </div>
   );
 }

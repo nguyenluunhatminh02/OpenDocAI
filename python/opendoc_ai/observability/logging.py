@@ -1,55 +1,81 @@
-"""Structured JSON logging for OpenDoc AI.
+"""Structured JSON logging for OpenDoc AI (Master Plan §19.1).
 
-Mọi log đi qua module này được phát ra dưới dạng **một dòng JSON duy nhất**
-(one-line JSON) với các trường cố định: ``timestamp``, ``level``, ``service``,
-``event``. Điều này giúp log dễ parse cho hệ thống thu thập log mà không cần
-regex, đồng thời giữ tính tương thích khi chạy local.
+Every log event is emitted as a single line of JSON with a fixed set of
+standard fields plus any caller-supplied extras. Standard fields cover
+the observability baseline the Master Plan requires:
 
-Nguyên tắc bảo mật:
+- ``timestamp`` (ISO-8601, UTC)
+- ``level``
+- ``service``
+- ``request_id``
+- ``processing_run_id``
+- ``document_id``
+- ``stage``
+- ``engine``
+- ``duration_ms``
+- ``error_code``
 
-- **Không bao giờ** ghi nội dung tài liệu thô (raw document content) vào log.
-  Các key như ``text``, ``content``, ``raw_text``... bị thay bằng ``***REDACTED***``.
-- Các key nhạy cảm (chứa ``secret``, ``token``, ``password``, ``apikey`` —
-  bao gồm cả ``api_key`` sau khi chuẩn hoá) cũng bị che giá trị.
-- Giá trị không serialize được (bytes, model Pydantic, object lạ) chỉ được ghi
-  dạng ``<TenType>`` thay vì dump nội dung.
+Security:
+
+- Raw document content (``text``, ``content``, ``raw``, ``body``, etc.) is
+  replaced with :data:`REDACTED`.
+- Sensitive keys (containing ``secret``, ``token``, ``password``,
+  ``apikey``, ``accesskey``, ``authorization``, ``credential``) are
+  replaced with :data:`REDACTED`.
+- Non-serializable values are logged as ``"<TypeName>"`` rather than
+  dumping their content.
+
+Context:
+
+Use :class:`LogContext` (or :func:`bind_log_context` / :func:`clear_log_context`)
+to propagate per-request identifiers through a call stack without passing
+them explicitly to every :func:`log_event` call. Explicit fields passed to
+:func:`log_event` always win over context values.
 
 Usage::
 
     from opendoc_ai.observability.logging import (
-        configure_logging, get_logger, log_event,
+        LogContext, bind_log_context, configure_logging,
+        get_logger, log_event,
     )
 
     configure_logging("INFO")
     logger = get_logger(__name__)
-    log_event(logger, "document.processed", document_id="doc_1", page_count=3)
+    bind_log_context(request_id="req_1", document_id="doc_42")
+    log_event(logger, "document.processed", page_count=3)
 """
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import os
 import sys
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Iterator
 
 __all__ = [
     "REDACTED",
+    "STANDARD_FIELDS",
+    "LogContext",
     "JsonFormatter",
+    "bind_log_context",
+    "clear_log_context",
     "configure_logging",
+    "get_log_context",
     "get_logger",
+    "log_context",
     "log_event",
 ]
 
-#: Giá trị thay thế cho các trường nhạy cảm / nội dung tài liệu.
 REDACTED = "***REDACTED***"
 
-#: Tên dịch vụ mặc định, có thể override bằng biến môi trường.
 _DEFAULT_SERVICE = "opendoc-ai"
 _SERVICE_ENV = "OPENDOC_SERVICE_NAME"
 
-#: Các mảnh khoá (sau khi chuẩn hoá, bỏ ký tự không phải chữ/số) bị coi là bí mật.
 _SENSITIVE_KEY_PARTS: tuple[str, ...] = (
     "secret",
     "token",
@@ -60,8 +86,6 @@ _SENSITIVE_KEY_PARTS: tuple[str, ...] = (
     "credential",
 )
 
-#: Các key chính xác được coi là nội dung tài liệu (không được log).
-#: Dùng so khớp chính xác để tránh nhầm với các key như ``context``.
 _CONTENT_KEYS: frozenset[str] = frozenset(
     {
         "text",
@@ -79,16 +103,78 @@ _CONTENT_KEYS: frozenset[str] = frozenset(
     }
 )
 
-#: Thuộc tính đánh dấu handler do module này cài đặt (để idempotent).
+STANDARD_FIELDS: tuple[str, ...] = (
+    "request_id",
+    "processing_run_id",
+    "document_id",
+    "stage",
+    "engine",
+    "duration_ms",
+    "error_code",
+)
+
 _HANDLER_MARKER = "_opendoc_json_handler"
 
 
+@dataclass
+class LogContext:
+    request_id: str | None = None
+    processing_run_id: str | None = None
+    document_id: str | None = None
+    stage: str | None = None
+    engine: str | None = None
+    duration_ms: float | None = None
+    error_code: str | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for name in STANDARD_FIELDS:
+            value = getattr(self, name, None)
+            if value is not None:
+                out[name] = value
+        if self.extra:
+            out.update(self.extra)
+        return out
+
+
+_log_context: contextvars.ContextVar[LogContext | None] = contextvars.ContextVar(
+    "opendoc_log_context", default=None
+)
+
+
+def get_log_context() -> LogContext | None:
+    return _log_context.get()
+
+
+def bind_log_context(**fields: Any) -> LogContext:
+    current = _log_context.get() or LogContext()
+    extra = dict(current.extra)
+    for key, value in fields.items():
+        if hasattr(LogContext, key) and key != "extra":
+            setattr(current, key, value)
+        else:
+            extra[key] = value
+    current.extra = extra
+    _log_context.set(current)
+    return current
+
+
+def clear_log_context() -> None:
+    _log_context.set(None)
+
+
+@contextmanager
+def log_context(**fields: Any) -> Iterator[LogContext]:
+    previous = _log_context.get()
+    ctx = bind_log_context(**fields)
+    try:
+        yield ctx
+    finally:
+        _log_context.set(previous)
+
+
 def _normalize_key(key: str) -> str:
-    """Chuẩn hoá tên key: lowercase, chỉ giữ chữ và số.
-
-    ``"api_key"`` -> ``"apikey"``; ``"API-Token"`` -> ``"apitoken"``.
-    """
-
     return "".join(ch for ch in key.lower() if ch.isalnum())
 
 
@@ -102,27 +188,14 @@ def _is_content_key(key: str) -> bool:
 
 
 def _sanitize_value(key: str, value: Any) -> Any:
-    """Che giá trị của một field trước khi đưa vào log.
-
-    - Key nhạy cảm hoặc key nội dung -> :data:`REDACTED`.
-    - Dict/list -> đệ quy, giữ nguyên cấu trúc nhưng che từng phần tử.
-    - Kiểu nguyên thuỷ -> giữ nguyên.
-    - Kiểu khác (bytes, model, object) -> ``"<TenType>"`` để không lộ nội dung.
-    """
-
     if _is_sensitive_key(key) or _is_content_key(key):
         return REDACTED
-
     if isinstance(value, dict):
-        return {
-            str(k): _sanitize_value(str(k), v)
-            for k, v in value.items()
-        }
+        return {str(k): _sanitize_value(str(k), v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [_sanitize_value(key, item) for item in value]
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
-    # Không dump nội dung của bytes / model / object tuỳ ý.
     return f"<{type(value).__name__}>"
 
 
@@ -139,13 +212,6 @@ def _format_timestamp(created: float) -> str:
 
 
 class JsonFormatter(logging.Formatter):
-    """Formatter biến mỗi ``LogRecord`` thành một dòng JSON.
-
-    Nếu record được tạo bởi :func:`log_event`, payload nằm trong
-    ``record._opendoc_fields`` và được merge vào JSON. Ngược lại, message
-    thông thường được dùng làm ``event``.
-    """
-
     def format(self, record: logging.LogRecord) -> str:
         payload: dict[str, Any] = {
             "timestamp": _format_timestamp(record.created),
@@ -154,10 +220,17 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
         }
 
+        ctx = _log_context.get()
+        if ctx is not None:
+            payload.update(_sanitize_fields(ctx.to_dict()))
+
         structured = getattr(record, "_opendoc_fields", None)
         if isinstance(structured, dict):
             event = structured.get("event", record.getMessage())
             payload["event"] = event
+            baked_ctx = structured.get("context")
+            if isinstance(baked_ctx, dict):
+                payload.update(baked_ctx)
             payload.update(structured.get("fields", {}))
         else:
             payload["event"] = record.getMessage()
@@ -165,9 +238,6 @@ class JsonFormatter(logging.Formatter):
         if record.exc_info:
             payload["exception"] = self.formatException(record.exc_info)
 
-        # ensure_ascii=False giữ nguyên dấu tiếng Việt; separators loại bỏ
-        # khoảng trắng thừa để log gọn và luôn nằm trên một dòng.
-        # default=str là lưới an toàn cuối cùng cho giá trị lạ.
         return json.dumps(
             payload,
             ensure_ascii=False,
@@ -177,17 +247,6 @@ class JsonFormatter(logging.Formatter):
 
 
 def configure_logging(level: int | str = logging.INFO) -> None:
-    """Cấu hình root logger để phát JSON ra stdout.
-
-    Hàm này idempotent: gọi nhiều lần không nhân bản handler. Chỉ các handler
-    do chính module này cài đặt bị gỡ bỏ, handler của bên khác (ví dụ pytest
-    ``caplog``) được giữ nguyên.
-
-    Args:
-        level: Mức log, có thể là int (``logging.INFO``) hoặc tên
-            (``"DEBUG"``, ``"INFO"``...).
-    """
-
     root = logging.getLogger()
     for handler in list(root.handlers):
         if getattr(handler, _HANDLER_MARKER, False):
@@ -202,8 +261,6 @@ def configure_logging(level: int | str = logging.INFO) -> None:
 
 
 def get_logger(name: str | None = None) -> logging.Logger:
-    """Trả về logger theo tên, mặc định là logger gốc của package."""
-
     return logging.getLogger(name or "opendoc_ai")
 
 
@@ -214,26 +271,17 @@ def log_event(
     _level: int = logging.INFO,
     **fields: Any,
 ) -> None:
-    """Ghi một sự kiện có cấu trúc dưới dạng JSON một dòng.
-
-    Args:
-        logger: Logger đích (thường lấy từ :func:`get_logger`).
-        event: Tên sự kiện, ví dụ ``"document.processed"``.
-        _level: Mức log (mặc định ``logging.INFO``); dùng tiền tố ``_`` để
-            không xung đột với các field nghiệp vụ.
-        **fields: Các trường bổ sung. Key nhạy cảm / nội dung bị che tự động
-            trước khi ghi.
-
-    Ví dụ::
-
-        log_event(logger, "auth.login_failed", user_id="u1", password="x")
-        # -> {"...","event":"auth.login_failed","user_id":"u1",
-        #     "password":"***REDACTED***"}
-    """
-
     safe_fields = _sanitize_fields(fields)
+    ctx = _log_context.get()
+    ctx_snapshot = _sanitize_fields(ctx.to_dict()) if ctx is not None else None
     logger.log(
         _level,
         event,
-        extra={"_opendoc_fields": {"event": event, "fields": safe_fields}},
+        extra={
+            "_opendoc_fields": {
+                "event": event,
+                "fields": safe_fields,
+                "context": ctx_snapshot,
+            }
+        },
     )

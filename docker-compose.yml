@@ -69,6 +69,12 @@ services:
   worker:
     <<: *app-common
     command: ["python", "-m", "opendoc_ai.workers.worker"]
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 256
     depends_on:
       api:
         condition: service_started
@@ -76,6 +82,12 @@ services:
       db:
         condition: service_started
         required: false
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import opendoc_ai.workers.worker\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
 
   # Next.js UI (apps/web).
   web:
@@ -93,18 +105,35 @@ services:
       api:
         condition: service_started
         required: false
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
 
   # Optional PostgreSQL. Enable with: --profile postgres
+  # FAIL-FAST: refuses to start with default/empty POSTGRES_PASSWORD (§17.6).
   db:
     image: postgres:16-alpine
     profiles: ["postgres"]
     restart: unless-stopped
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ -z "$$POSTGRES_PASSWORD" ] || [ "$$POSTGRES_PASSWORD" = "changeme" ]; then
+          echo "ERROR: POSTGRES_PASSWORD must be set to a strong, non-default value in .env" >&2
+          echo "Refusing to start with default/empty credentials (§17.6)." >&2
+          exit 1
+        fi
+        exec docker-entrypoint.sh "$$@"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-opendoc}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: ${POSTGRES_DB:-opendoc}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -123,11 +152,11 @@ services:
     restart: unless-stopped
     command: ["server", "-dir=/data", "-s3", "-s3.port=8333"]
     ports:
-      - "${SEAWEEDFS_S3_PORT:-8333}:8333"
+      - "127.0.0.1:${SEAWEEDFS_S3_PORT:-8333}:8333"
     volumes:
       - s3data:/data
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/ || exit 0"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/ || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5

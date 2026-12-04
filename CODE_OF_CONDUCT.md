@@ -56,8 +56,18 @@ spaces.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the project maintainers. (Add the maintainers' contact address and
-process here before publishing; reports are reviewed promptly and fairly.)
+reported to the project maintainers through one of these private channels, in
+order of preference:
+
+1. **GitHub private vulnerability reporting** (yes, it can be used for conduct
+   reports too) — a *Security advisory* from the repository's **Security** tab,
+   which keeps the report out of the public issue tracker.
+2. **Contact a maintainer privately** — via the address listed in the
+   repository *About* section or in [`README.md`](README.md), or via GitHub's
+   *Profile → Contact* form of an active maintainer. If no private channel is
+   reachable, open a minimal public issue that contains **no incident details**
+   asking for one, and move the discussion to a private channel once set up.
+
 All complaints will be reviewed and investigated promptly and fairly, and
 maintainers will respect the privacy and security of the reporter of any
 incident.

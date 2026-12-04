@@ -52,7 +52,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PATH="/opt/venv/bin:$PATH" \
     # Default data directory; override via -v or OPENDOC_DATA_DIR at runtime.
-    OPENDOC_DATA_DIR="/data"
+    OPENDOC_DATA_DIR="/data" \
+    # Absolute SQLite path so standalone `docker run` shares one DB between
+    # api and worker containers mounting the same /data volume.
+    OPENDOC_DATABASE_URL="sqlite:////data/opendoc.db"
 
 # curl is used by the HEALTHCHECK; ca-certificates keeps outbound TLS working
 # if the service ever needs to call an external provider.

@@ -164,8 +164,8 @@ export default function TableReview({ element, runId }: TableReviewProps) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               element_id: element.id,
-              before,
-              after,
+              before: { text: before },
+              after: { text: after },
             }),
           },
         );

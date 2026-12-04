@@ -17,17 +17,22 @@ Requires **Python 3.12** (the package needs `>=3.11`; CI runs 3.12) and
 python3.12 -m venv .venv
 . .venv/bin/activate
 pip install -U pip
-pip install -e ".[dev]"
+pip install -e ".[dev]"        # runtime deps + pytest/PyYAML
 
-# The API/worker additionally need the runtime deps (the minimal pyproject
-# only pins pydantic + pymupdf):
-pip install fastapi uvicorn "python-multipart" sqlalchemy pydantic-settings httpx pyyaml jinja2
+# Optional extras (import-guarded; pick what you need):
+pip install -e ".[ocr]"        # Tesseract adapter + Pillow
+pip install -e ".[ocr-easy]"   # EasyOCR (Vietnamese)
+pip install -e ".[ocr-rapid]"  # RapidOCR (CPU/ONNX fallback)
+pip install -e ".[ocr-paddle]" # PaddleOCR
+pip install -e ".[s3]"         # S3 object store (boto3)
+pip install -e ".[preprocess]" # OpenCV + NumPy deskew/denoise
 
 cp .env.example .env   # every value has a safe default
 ```
 
 Or use `make install` / `make install-web`. Run the stack with `make run-api`,
-`make run-worker`, and `cd apps/web && npm run dev`.
+`make run-worker`, and `cd apps/web && npm run dev`. Full local setup,
+architecture, and ADR list: [`docs/guides/contributing.md`](docs/guides/contributing.md).
 
 ---
 

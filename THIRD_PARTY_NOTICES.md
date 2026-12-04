@@ -13,8 +13,8 @@ and datasets are licensed separately from the code that loads them**.
 
 ## Runtime dependencies (required)
 
-These are already declared in [`pyproject.toml`](pyproject.toml) or are needed to
-run the API/worker/DB.
+Declared in [`pyproject.toml`](pyproject.toml) `dependencies`; needed to run
+the API/worker/DB.
 
 | Component | License | Notes |
 |---|---|---|
@@ -26,6 +26,7 @@ run the API/worker/DB.
 | pydantic-settings | MIT | `OPENDOC_*` configuration (`config.py`). |
 | uvicorn | BSD-3-Clause | ASGI server for the API. |
 | python-multipart | Apache-2.0 | Multipart upload parsing. |
+| httpx | BSD-3-Clause | Async HTTP client; also the TestClient transport for FastAPI/Starlette tests. |
 
 > **WARNING — PyMuPDF is AGPL-3.0 (strong copyleft).**
 > PyMuPDF is the primary PDF engine and is a hard runtime dependency
@@ -36,26 +37,38 @@ run the API/worker/DB.
 > **If you redistribute OpenDoc AI, or run it as a hosted service, under terms
 > that are incompatible with the AGPL, you must obtain a commercial PyMuPDF
 > license from Artifex Software.** The Apache-2.0 license of the rest of this
-> repository does not relicense PyMuPDF. Confirm the applicable PyMuPDF version's
-> license before shipping.
+> repository does not relicense PyMuPDF. Confirm the applicable PyMuPDF
+> version's license before shipping.
 
 ---
 
 ## Optional runtime dependencies (import-guarded)
 
-These are not required for the core test suite. They are only loaded when the
-corresponding feature is enabled and the package is installed.
+Not required for the core test suite. Loaded only when the corresponding
+feature is enabled and the package is installed.
 
 | Component | License | Used for |
 |---|---|---|
 | boto3 | Apache-2.0 | `storage/s3.py` S3-compatible object store. |
 | pytesseract | Apache-2.0 | `engines/ocr/tesseract.py` Tesseract OCR adapter. Requires the Tesseract binary (Apache-2.0). |
-| PaddleOCR | Apache-2.0 | `engines/ocr/paddle.py` PaddleOCR adapter. |
+| Pillow (`PIL`) | MIT-CMU (HPND) | Image load/convert in `engines/ocr/tesseract.py` and `engines/ocr/paddle.py`. |
+| PaddleOCR | Apache-2.0 (code) | `engines/ocr/paddle.py` PaddleOCR adapter. **PaddlePaddle framework and downloaded model weights carry their own licenses — check each asset.** |
+| EasyOCR | Apache-2.0 (code) | `engines/ocr/easyocr.py` Vietnamese-friendly OCR adapter. **Depends on PyTorch (BSD-3-Clause); downloaded models are licensed separately — check each model.** |
+| RapidOCR (`rapidocr-onnxruntime`) | Apache-2.0 (code) | `engines/ocr/rapid.py` CPU/ONNX OCR fallback. **Bundled ONNX models carry their own licenses — check each model.** |
 | Docling | MIT (code) | `engines/docling_engine.py` optional document engine. **Model weights and bundled datasets carry their own licenses — check each asset.** |
-| opencv-python (`cv2`) | Apache-2.0 | `preprocessing/image.py` grayscale / deskew / denoise / threshold. |
-| PyYAML | MIT | Benchmark / config loading. |
-| Jinja2 | BSD-3-Clause | Export templating. |
-| httpx | BSD-3-Clause | Test client (dev) and HTTP helpers. |
+| opencv-python (`cv2`) | Apache-2.0 | `preprocessing/image.py` grayscale / deskew / denoise / threshold; optional deskew path in `pipeline.py`. |
+| NumPy | BSD-3-Clause | Array math in `preprocessing/image.py` and OCR adapters (`paddle.py`). |
+| PyYAML | MIT | Dev/benchmark config loading (`dev` extra). |
+| httpx (dev) | BSD-3-Clause | See required table; listed here only to note its test-client role. |
+
+---
+
+## Development dependencies (`dev` extra)
+
+| Component | License | Used for |
+|---|---|---|
+| pytest | MIT | Test runner. |
+| PyYAML | MIT | Benchmark / config loading (also pulled in by `dev`). |
 
 ---
 
@@ -87,11 +100,12 @@ corresponding feature is enabled and the package is installed.
 ## Model weights and datasets
 
 OCR and layout models — PaddleOCR weights, Tesseract language data (e.g.
-`vie`, `eng`), Docling models, and any benchmark/corpus data — are licensed
-**separately** from the code in this repository. Their licenses may restrict
-commercial use, redistribution, or require attribution. Consult each model card
-and dataset license before use, and record the model id, weight revision or
-checksum, and license for any asset you redistribute or rely on in production.
+`vie`, `eng`), EasyOCR / RapidOCR / Docling models, and any benchmark/corpus
+data — are licensed **separately** from the code in this repository. Their
+licenses may restrict commercial use, redistribution, or require attribution.
+Consult each model card and dataset license before use, and record the model
+id, weight revision or checksum, and license for any asset you redistribute
+or rely on in production.
 
 Items referenced by the benchmark plan (FUNSD, SROIE, CORD, DocVQA, PubLayNet,
 PubTables-1M, OmniDocBench) are **not** bundled here; check each dataset's

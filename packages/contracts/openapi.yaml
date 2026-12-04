@@ -128,6 +128,57 @@ paths:
                 $ref: "#/components/schemas/DocumentDetail"
         "404":
           $ref: "#/components/responses/DocumentNotFound"
+    delete:
+      tags: [documents]
+      operationId: deleteDocument
+      summary: Delete a document and its associated runs/artifacts
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceHeader"
+        - $ref: "#/components/parameters/DocumentId"
+      responses:
+        "200":
+          description: Document deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted]
+                properties:
+                  deleted:
+                    type: boolean
+                    const: true
+        "404":
+          $ref: "#/components/responses/DocumentNotFound"
+
+  /api/v1/documents/{document_id}/runs:
+    get:
+      tags: [documents]
+      operationId: listDocumentRuns
+      summary: List processing runs for a document
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceHeader"
+        - $ref: "#/components/parameters/DocumentId"
+      responses:
+        "200":
+          description: Run list for the document.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [processing_run_id, status]
+                      properties:
+                        processing_run_id:
+                          type: string
+                        status:
+                          type: string
+        "404":
+          $ref: "#/components/responses/DocumentNotFound"
 
   /api/v1/documents/{document_id}/process:
     post:
@@ -170,6 +221,44 @@ paths:
                 $ref: "#/components/schemas/RunStatus"
         "404":
           $ref: "#/components/responses/RunNotFound"
+
+  /api/v1/runs/{run_id}/pages/{page_number}:
+    get:
+      tags: [runs]
+      operationId: getRunPage
+      summary: Fetch a single page (elements, bboxes) from a completed run
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceHeader"
+        - $ref: "#/components/parameters/RunId"
+        - name: page_number
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: The requested page payload.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [page]
+                properties:
+                  page:
+                    $ref: "#/components/schemas/Page"
+        "404":
+          description: "Run or page not found (`detail: run_not_found` or `page_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HTTPError"
+        "409":
+          description: "Result is not ready yet (`detail: result_not_ready:<status>`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HTTPError"
 
   /api/v1/runs/{run_id}/result:
     get:
@@ -427,6 +516,9 @@ components:
           type: string
         status:
           type: string
+        created_at:
+          type: string
+          format: date-time
         runs:
           type: array
           items:
@@ -446,7 +538,7 @@ components:
           type: string
         status:
           type: string
-          enum: [queued, processing, succeeded, failed, cancelled]
+          enum: [queued, processing, succeeded, review_required, failed, cancelled]
         stage:
           type: [string, "null"]
           description: Current pipeline stage when processing.

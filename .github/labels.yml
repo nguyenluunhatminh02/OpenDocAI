@@ -1,0 +1,70 @@
+# Issue labels for OpenDoc AI.
+#
+# Source of truth: OpenDoc_AI_Master_Plan.md §25.2 ("Issue labels").
+# Sync these to the repository with a label-sync GitHub Action (e.g.
+# crazy-max/ghaction-github-labeler) or create them manually via `gh label`.
+# The labeler action treats this file as declarative: name, color, description.
+
+# --- Community -------------------------------------------------------------
+- name: "good first issue"
+  color: "7057ff"
+  description: "Good for newcomers; a well-scoped task with clear acceptance."
+
+- name: "help wanted"
+  color: "008672"
+  description: "Maintainers would welcome help with this."
+
+# --- Area ------------------------------------------------------------------
+- name: "area:ocr"
+  color: "1d76db"
+  description: "OCR engines, adapters, language data, recognition quality."
+
+- name: "area:layout"
+  color: "006b75"
+  description: "Layout analysis, reading order, element classification."
+
+- name: "area:tables"
+  color: "0e8a16"
+  description: "Table detection, extraction, rendering, and review."
+
+- name: "area:api"
+  color: "5319e7"
+  description: "FastAPI control plane, endpoints, auth, SSE, contracts."
+
+- name: "area:ui"
+  color: "e99695"
+  description: "Next.js review UI, upload, run detail, bbox overlay."
+
+- name: "area:benchmark"
+  color: "bfd4f2"
+  description: "Benchmark runner, metrics, golden datasets, reports."
+
+- name: "area:docs"
+  color: "0052cc"
+  description: "Documentation, guides, README, ADRs, comments."
+
+# --- Type ------------------------------------------------------------------
+- name: "type:bug"
+  color: "d73a4a"
+  description: "Something isn't working as intended."
+
+- name: "type:feature"
+  color: "a2eeef"
+  description: "New capability or enhancement request."
+
+- name: "type:research"
+  color: "fef2c0"
+  description: "Investigation, spike, or evaluation without committed scope."
+
+# --- Priority ----------------------------------------------------------------
+- name: "priority:p0"
+  color: "b60205"
+  description: "Critical: blocks release or causes data loss/security risk."
+
+- name: "priority:p1"
+  color: "d93f0b"
+  description: "High: should be addressed in the near term."
+
+- name: "priority:p2"
+  color: "fbca04"
+  description: "Normal: backlog, no immediate deadline."

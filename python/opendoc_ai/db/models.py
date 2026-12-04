@@ -11,6 +11,7 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Integer,
@@ -21,6 +22,18 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from opendoc_ai.db.session import Base
+
+ARTIFACT_TYPES = (
+    "canonical_document",
+    "markdown",
+    "plain_text",
+    "page_image",
+    "table_html",
+    "table_csv",
+    "asset_crop",
+    "manifest",
+    "quality_report",
+)
 
 
 def _uuid(prefix: str) -> str:
@@ -36,7 +49,7 @@ class Workspace(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uuid("ws"))
     name: Mapped[str] = mapped_column(String(255))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
     documents: Mapped[list["Document"]] = relationship(back_populates="workspace")
 
@@ -51,8 +64,8 @@ class Document(Base):
     file_size_bytes: Mapped[int] = mapped_column(Integer)
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     status: Mapped[str] = mapped_column(String(32), default="uploaded", index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
 
     workspace: Mapped[Workspace] = relationship(back_populates="documents")
     versions: Mapped[list["DocumentVersion"]] = relationship(back_populates="document")
@@ -64,11 +77,11 @@ class DocumentVersion(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uuid("dv"))
     document_id: Mapped[str] = mapped_column(ForeignKey("documents.id"), index=True)
-    version_number: Mapped[int] = mapped_column(Integer, default=1)
+    version_number: Mapped[int] = mapped_column(Integer, default=1, index=True)
     source_object_key: Mapped[str] = mapped_column(String(1024))
-    sha256: Mapped[str] = mapped_column(String(64))
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
     page_count: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
     document: Mapped[Document] = relationship(back_populates="versions")
 
@@ -93,14 +106,20 @@ class ProcessingRun(Base):
     error_message_safe: Mapped[str | None] = mapped_column(Text, nullable=True)
     metrics_json: Mapped[str] = mapped_column(Text, default="{}")
     result_key: Mapped[str | None] = mapped_column(String(1024), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
 
 
 class Artifact(Base):
     __tablename__ = "artifacts"
-    __table_args__ = (UniqueConstraint("processing_run_id", "artifact_type", name="uq_run_artifact"),)
+    __table_args__ = (
+        UniqueConstraint("processing_run_id", "artifact_type", name="uq_run_artifact"),
+        CheckConstraint(
+            f"artifact_type IN {ARTIFACT_TYPES}",
+            name="ck_artifacts_artifact_type",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uuid("art"))
     processing_run_id: Mapped[str] = mapped_column(ForeignKey("processing_runs.id"), index=True)
@@ -109,7 +128,7 @@ class Artifact(Base):
     mime_type: Mapped[str] = mapped_column(String(128))
     size_bytes: Mapped[int] = mapped_column(Integer, default=0)
     checksum: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
 class ReviewEvent(Base):
@@ -121,4 +140,4 @@ class ReviewEvent(Base):
     reviewer_id: Mapped[str] = mapped_column(String(64), default="local")
     before_json: Mapped[str] = mapped_column(Text, default="{}")
     after_json: Mapped[str] = mapped_column(Text, default="{}")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)

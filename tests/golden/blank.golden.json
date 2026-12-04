@@ -1,0 +1,43 @@
+{
+  "source": "blank.pdf",
+  "canonical": {
+    "schema_version": "1.0",
+    "document": {
+      "source_name": "blank.pdf",
+      "mime_type": "application/pdf",
+      "sha256": "1a741b71a653723031084a42eb39478d12ab92a6075834af03e16579a993840f",
+      "page_count": 1,
+      "languages": []
+    },
+    "processing": {
+      "engine": "native-pdf",
+      "engine_version": "0.1.0",
+      "pipeline_profile": "balanced-v1",
+      "model_versions": {}
+    },
+    "pages": [
+      {
+        "page_number": 1,
+        "width": 200.0,
+        "height": 200.0,
+        "bbox_reference": "crop_box",
+        "coordinate_space": "page_points_top_left",
+        "rendered_image_key": null,
+        "render_dpi": null,
+        "applied_rotation_deg": 0,
+        "deskew_angle_deg": 0.0,
+        "elements": []
+      }
+    ],
+    "warnings": [
+      {
+        "code": "EMPTY_PAGE",
+        "message": "No native text found on this page.",
+        "page_number": 1
+      }
+    ],
+    "artifacts": []
+  },
+  "text": "===== Document: blank.pdf =====\nschema_version: 1.0\n\n===== Page 1 =====\n",
+  "markdown": "<!-- document: blank.pdf -->\n<!-- schema_version: 1.0 -->\n\n<!-- page 1 -->\n"
+}

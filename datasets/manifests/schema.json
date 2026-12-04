@@ -79,6 +79,24 @@
           "enum": ["invoice", "report", "receipt", "contract", "form", "other"],
           "description": "Coarse document category."
         },
+        "category": {
+          "type": "string",
+          "enum": [
+            "digital_pdf",
+            "scanned_pdf",
+            "low_resolution",
+            "rotated_skewed",
+            "multi_column",
+            "dense_table",
+            "borderless_table",
+            "form_key_value",
+            "vietnamese_diacritics",
+            "vi_en_mixed",
+            "with_charts",
+            "with_headers_footers"
+          ],
+          "description": "Benchmark layout/language category (see datasets/annotation-guidelines/README.md)."
+        },
         "language": {
           "type": "string",
           "enum": ["vi", "en", "vi-en"],

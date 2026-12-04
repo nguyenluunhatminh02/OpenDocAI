@@ -52,6 +52,16 @@ class Settings(BaseSettings):
     # Optional external provider (opt-in only)
     llm_provider: str | None = None
     llm_api_key: str | None = None
+    llm_model: str | None = None
+    llm_base_url: str | None = None
+    llm_timeout_seconds: float = 30.0
+    llm_max_tokens: int = 1024
+    llm_temperature: float = 0.0
+    llm_prompt_version: str = "kie-v1"
+
+    # Rate limiting and storage quota (Master Plan §17.2)
+    rate_limit_per_minute: int = 0  # 0 = unlimited
+    storage_quota_bytes: int = 0  # 0 = unlimited
 
 
 @lru_cache
