@@ -1,0 +1,41 @@
+{
+  "schema_version": "1.0",
+  "name": "opendoc-synthetic-example",
+  "description": "Two hand-written synthetic Vietnamese samples illustrating the manifest format. No real personal data.",
+  "generator": "handwritten",
+  "samples": [
+    {
+      "id": "synthetic-invoice-001",
+      "path": "../samples/invoice_001.pdf",
+      "split": "test",
+      "license": "synthetic",
+      "source": "scripts/gen_samples.py",
+      "document_type": "invoice",
+      "language": "vi",
+      "ground_truth_text": "HÓA ĐƠN BÁN HÀNG\nCông ty TNHH Mẫu An Phú\nSố hóa đơn: HD-2026-0001\nNgày: 01/03/2026\nTổng thanh toán: 3.300.000 VND",
+      "ground_truth_fields": {
+        "invoice_number": "HD-2026-0001",
+        "issue_date": "2026-03-01",
+        "vendor": "Công ty TNHH Mẫu An Phú",
+        "total_amount": "3300000",
+        "currency": "VND"
+      }
+    },
+    {
+      "id": "synthetic-report-001",
+      "path": "../samples/report_001.pdf",
+      "split": "val",
+      "license": "synthetic",
+      "source": "scripts/gen_samples.py",
+      "document_type": "report",
+      "language": "vi",
+      "ground_truth_text": "BÁO CÁO TỔNG KẾT QUÝ I\nPhòng Kinh doanh\nDoanh thu đạt 125% kế hoạch.\nChi phí vận hành giảm 8%.",
+      "ground_truth_fields": {
+        "title": "BÁO CÁO TỔNG KẾT QUÝ I",
+        "department": "Phòng Kinh doanh",
+        "revenue_vs_target_percent": "125",
+        "operating_cost_delta_percent": "-8"
+      }
+    }
+  ]
+}

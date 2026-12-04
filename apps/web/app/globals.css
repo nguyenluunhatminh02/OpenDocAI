@@ -1,0 +1,258 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Design tokens.
+ * Values are plain CSS custom properties so they can be consumed by
+ * Tailwind utilities, arbitrary values, or hand-written CSS alike.
+ * The palette targets WCAG AA contrast in both light and dark modes.
+ */
+:root {
+  /* Surfaces */
+  --color-background: 0 0% 100%;
+  --color-surface: 0 0% 100%;
+  --color-surface-muted: 210 20% 98%;
+  --color-surface-raised: 0 0% 100%;
+  --color-border: 214 15% 88%;
+  --color-border-strong: 214 12% 72%;
+
+  /* Content */
+  --color-foreground: 222 47% 11%;
+  --color-muted-foreground: 215 16% 40%;
+
+  /* Brand / accent */
+  --color-primary: 221 83% 53%;
+  --color-primary-hover: 221 83% 46%;
+  --color-primary-foreground: 0 0% 100%;
+  --color-accent: 199 89% 48%;
+  --color-accent-foreground: 0 0% 100%;
+
+  /* Status */
+  --color-success: 142 71% 35%;
+  --color-success-foreground: 0 0% 100%;
+  --color-warning: 35 92% 44%;
+  --color-warning-foreground: 24 10% 10%;
+  --color-danger: 0 72% 47%;
+  --color-danger-foreground: 0 0% 100%;
+
+  /* Focus ring */
+  --color-ring: 221 83% 53%;
+
+  /* Geometry */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-full: 9999px;
+
+  /* Typography */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+    "Liberation Mono", monospace;
+
+  /* Elevation */
+  --shadow-sm: 0 1px 2px 0 hsl(222 47% 11% / 0.06);
+  --shadow-md: 0 4px 12px -2px hsl(222 47% 11% / 0.1),
+    0 2px 4px -2px hsl(222 47% 11% / 0.06);
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-background: 222 47% 7%;
+    --color-surface: 222 40% 10%;
+    --color-surface-muted: 222 33% 13%;
+    --color-surface-raised: 222 35% 14%;
+    --color-border: 217 25% 22%;
+    --color-border-strong: 217 20% 34%;
+
+    --color-foreground: 210 40% 96%;
+    --color-muted-foreground: 215 20% 65%;
+
+    --color-primary: 217 91% 64%;
+    --color-primary-hover: 217 91% 71%;
+    --color-primary-foreground: 222 47% 9%;
+    --color-accent: 199 89% 57%;
+    --color-accent-foreground: 222 47% 9%;
+
+    --color-success: 142 60% 45%;
+    --color-success-foreground: 222 47% 9%;
+    --color-warning: 38 92% 55%;
+    --color-warning-foreground: 24 10% 10%;
+    --color-danger: 0 72% 60%;
+    --color-danger-foreground: 222 47% 9%;
+
+    --color-ring: 217 91% 64%;
+
+    --shadow-sm: 0 1px 2px 0 hsl(0 0% 0% / 0.4);
+    --shadow-md: 0 4px 12px -2px hsl(0 0% 0% / 0.5),
+      0 2px 4px -2px hsl(0 0% 0% / 0.4);
+
+    color-scheme: dark;
+  }
+}
+
+/* Explicit overrides so a theme toggle can win over the OS preference. */
+:root[data-theme="light"] {
+  --color-background: 0 0% 100%;
+  --color-surface: 0 0% 100%;
+  --color-surface-muted: 210 20% 98%;
+  --color-surface-raised: 0 0% 100%;
+  --color-border: 214 15% 88%;
+  --color-border-strong: 214 12% 72%;
+  --color-foreground: 222 47% 11%;
+  --color-muted-foreground: 215 16% 40%;
+  --color-primary: 221 83% 53%;
+  --color-primary-hover: 221 83% 46%;
+  --color-primary-foreground: 0 0% 100%;
+  --color-accent: 199 89% 48%;
+  --color-accent-foreground: 0 0% 100%;
+  --color-success: 142 71% 35%;
+  --color-success-foreground: 0 0% 100%;
+  --color-warning: 35 92% 44%;
+  --color-warning-foreground: 24 10% 10%;
+  --color-danger: 0 72% 47%;
+  --color-danger-foreground: 0 0% 100%;
+  --color-ring: 221 83% 53%;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --color-background: 222 47% 7%;
+  --color-surface: 222 40% 10%;
+  --color-surface-muted: 222 33% 13%;
+  --color-surface-raised: 222 35% 14%;
+  --color-border: 217 25% 22%;
+  --color-border-strong: 217 20% 34%;
+  --color-foreground: 210 40% 96%;
+  --color-muted-foreground: 215 20% 65%;
+  --color-primary: 217 91% 64%;
+  --color-primary-hover: 217 91% 71%;
+  --color-primary-foreground: 222 47% 9%;
+  --color-accent: 199 89% 57%;
+  --color-accent-foreground: 222 47% 9%;
+  --color-success: 142 60% 45%;
+  --color-success-foreground: 222 47% 9%;
+  --color-warning: 38 92% 55%;
+  --color-warning-foreground: 24 10% 10%;
+  --color-danger: 0 72% 60%;
+  --color-danger-foreground: 222 47% 9%;
+  --color-ring: 217 91% 64%;
+  color-scheme: dark;
+}
+
+@layer base {
+  * {
+    border-color: hsl(var(--color-border));
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+  }
+
+  body {
+    min-height: 100vh;
+    margin: 0;
+    background-color: hsl(var(--color-background));
+    color: hsl(var(--color-foreground));
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    margin: 0;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+    color: hsl(var(--color-foreground));
+  }
+
+  p {
+    margin: 0;
+  }
+
+  a {
+    color: hsl(var(--color-primary));
+    text-decoration: none;
+  }
+
+  a:hover {
+    text-decoration: underline;
+  }
+
+  code,
+  pre,
+  kbd,
+  samp {
+    font-family: var(--font-mono);
+    font-size: 0.875em;
+  }
+
+  /* Accessible, consistent focus treatment for keyboard users. */
+  :focus-visible {
+    outline: 2px solid hsl(var(--color-ring));
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+  }
+
+  ::selection {
+    background-color: hsl(var(--color-primary) / 0.2);
+    color: hsl(var(--color-foreground));
+  }
+
+  hr {
+    border: 0;
+    border-top: 1px solid hsl(var(--color-border));
+    margin: 1.5rem 0;
+  }
+
+  img,
+  svg,
+  video,
+  canvas {
+    display: block;
+    max-width: 100%;
+  }
+}
+
+@layer components {
+  /* Small utility surface used across the app shell. */
+  .surface {
+    background-color: hsl(var(--color-surface));
+    border: 1px solid hsl(var(--color-border));
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .muted {
+    color: hsl(var(--color-muted-foreground));
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

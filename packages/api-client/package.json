@@ -1,0 +1,38 @@
+{
+  "name": "@opendoc/api-client",
+  "version": "0.1.0",
+  "description": "Framework-agnostic TypeScript client for the OpenDoc AI control-plane API.",
+  "type": "module",
+  "license": "MIT",
+  "main": "./src/client.ts",
+  "module": "./src/client.ts",
+  "types": "./src/client.ts",
+  "exports": {
+    ".": {
+      "types": "./src/client.ts",
+      "import": "./src/client.ts",
+      "default": "./src/client.ts"
+    }
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "opendoc",
+    "api-client",
+    "document-intelligence",
+    "ocr",
+    "typescript"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit --strict --target ES2022 --module ESNext --moduleResolution Bundler --lib ES2022,DOM src/client.ts"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.0"
+  }
+}

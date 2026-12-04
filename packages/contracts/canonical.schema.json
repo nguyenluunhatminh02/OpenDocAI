@@ -1,0 +1,659 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opendoc.ai/schemas/canonical/1.0",
+  "title": "CanonicalDocument",
+  "description": "OpenDoc AI canonical document contract, schema v1.0. There is exactly ONE bbox frame: CropBox-relative points, origin top-left, y pointing down. Every bbox carries coordinate_space + origin. Adapters must invert render/rotation/deskew transforms before writing a bbox.",
+  "$defs": {
+    "Artifact": {
+      "properties": {
+        "artifact_type": {
+          "title": "Artifact Type",
+          "type": "string"
+        },
+        "object_key": {
+          "title": "Object Key",
+          "type": "string"
+        },
+        "mime_type": {
+          "title": "Mime Type",
+          "type": "string"
+        },
+        "size_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Size Bytes"
+        },
+        "checksum": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Checksum"
+        }
+      },
+      "required": [
+        "artifact_type",
+        "object_key",
+        "mime_type"
+      ],
+      "title": "Artifact",
+      "type": "object"
+    },
+    "BBox": {
+      "description": "A bounding box in one documented coordinate space.",
+      "properties": {
+        "x0": {
+          "title": "X0",
+          "type": "number"
+        },
+        "y0": {
+          "title": "Y0",
+          "type": "number"
+        },
+        "x1": {
+          "title": "X1",
+          "type": "number"
+        },
+        "y1": {
+          "title": "Y1",
+          "type": "number"
+        },
+        "coordinate_space": {
+          "$ref": "#/$defs/CoordinateSpace",
+          "default": "normalized_0_1"
+        },
+        "origin": {
+          "$ref": "#/$defs/Origin",
+          "default": "top_left"
+        }
+      },
+      "required": [
+        "x0",
+        "y0",
+        "x1",
+        "y1"
+      ],
+      "title": "BBox",
+      "type": "object",
+      "if": {
+        "properties": {
+          "coordinate_space": {
+            "const": "normalized_0_1"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "x0": {
+            "minimum": 0.0,
+            "maximum": 1.0
+          },
+          "y0": {
+            "minimum": 0.0,
+            "maximum": 1.0
+          },
+          "x1": {
+            "minimum": 0.0,
+            "maximum": 1.0
+          },
+          "y1": {
+            "minimum": 0.0,
+            "maximum": 1.0
+          }
+        }
+      }
+    },
+    "Confidence": {
+      "properties": {
+        "value": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        },
+        "kind": {
+          "default": "engine_score",
+          "title": "Kind",
+          "type": "string"
+        },
+        "calibrated": {
+          "default": false,
+          "title": "Calibrated",
+          "type": "boolean"
+        }
+      },
+      "title": "Confidence",
+      "type": "object"
+    },
+    "CoordinateSpace": {
+      "enum": [
+        "normalized_0_1",
+        "page_points_top_left"
+      ],
+      "title": "CoordinateSpace",
+      "type": "string"
+    },
+    "DocumentMeta": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "source_name": {
+          "title": "Source Name",
+          "type": "string"
+        },
+        "mime_type": {
+          "title": "Mime Type",
+          "type": "string"
+        },
+        "sha256": {
+          "title": "Sha256",
+          "type": "string"
+        },
+        "page_count": {
+          "title": "Page Count",
+          "type": "integer"
+        },
+        "languages": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Languages",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "source_name",
+        "mime_type",
+        "sha256",
+        "page_count"
+      ],
+      "title": "DocumentMeta",
+      "type": "object"
+    },
+    "Element": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/ElementType"
+        },
+        "text": {
+          "default": "",
+          "title": "Text",
+          "type": "string"
+        },
+        "reading_order": {
+          "title": "Reading Order",
+          "type": "integer"
+        },
+        "bbox": {
+          "$ref": "#/$defs/BBox"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Confidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        },
+        "parent_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent Id"
+        },
+        "children": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Children",
+          "type": "array"
+        },
+        "attributes": {
+          "additionalProperties": true,
+          "title": "Attributes",
+          "type": "object"
+        },
+        "row_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Row Count"
+        },
+        "column_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Column Count"
+        },
+        "cells": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/TableCell"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cells"
+        },
+        "header_rows": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Header Rows"
+        },
+        "structure_status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Structure Status"
+        },
+        "html_artifact": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Html Artifact"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "reading_order",
+        "bbox",
+        "provenance"
+      ],
+      "title": "Element",
+      "type": "object"
+    },
+    "ElementType": {
+      "enum": [
+        "title",
+        "section_heading",
+        "paragraph",
+        "list",
+        "list_item",
+        "table",
+        "table_row",
+        "table_cell",
+        "figure",
+        "image",
+        "caption",
+        "formula",
+        "header",
+        "footer",
+        "footnote",
+        "page_number",
+        "key_value",
+        "unknown"
+      ],
+      "title": "ElementType",
+      "type": "string"
+    },
+    "Origin": {
+      "enum": [
+        "top_left"
+      ],
+      "title": "Origin",
+      "type": "string"
+    },
+    "Page": {
+      "properties": {
+        "page_number": {
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "width": {
+          "title": "Width",
+          "type": "number"
+        },
+        "height": {
+          "title": "Height",
+          "type": "number"
+        },
+        "bbox_reference": {
+          "default": "crop_box",
+          "title": "Bbox Reference",
+          "type": "string"
+        },
+        "coordinate_space": {
+          "$ref": "#/$defs/CoordinateSpace",
+          "default": "page_points_top_left"
+        },
+        "rendered_image_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rendered Image Key"
+        },
+        "render_dpi": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Render Dpi"
+        },
+        "applied_rotation_deg": {
+          "default": 0,
+          "title": "Applied Rotation Deg",
+          "type": "integer"
+        },
+        "deskew_angle_deg": {
+          "default": 0.0,
+          "title": "Deskew Angle Deg",
+          "type": "number"
+        },
+        "elements": {
+          "items": {
+            "$ref": "#/$defs/Element"
+          },
+          "title": "Elements",
+          "type": "array"
+        }
+      },
+      "required": [
+        "page_number",
+        "width",
+        "height"
+      ],
+      "title": "Page",
+      "type": "object"
+    },
+    "Processing": {
+      "properties": {
+        "processing_run_id": {
+          "title": "Processing Run Id",
+          "type": "string"
+        },
+        "engine": {
+          "title": "Engine",
+          "type": "string"
+        },
+        "engine_version": {
+          "title": "Engine Version",
+          "type": "string"
+        },
+        "pipeline_profile": {
+          "default": "balanced-v1",
+          "title": "Pipeline Profile",
+          "type": "string"
+        },
+        "model_versions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Model Versions",
+          "type": "object"
+        },
+        "started_at": {
+          "format": "date-time",
+          "title": "Started At",
+          "type": "string"
+        },
+        "completed_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Completed At"
+        }
+      },
+      "required": [
+        "processing_run_id",
+        "engine",
+        "engine_version",
+        "started_at"
+      ],
+      "title": "Processing",
+      "type": "object"
+    },
+    "Provenance": {
+      "properties": {
+        "engine": {
+          "title": "Engine",
+          "type": "string"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "page_number": {
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "source_region_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Region Id"
+        }
+      },
+      "required": [
+        "engine",
+        "page_number"
+      ],
+      "title": "Provenance",
+      "type": "object"
+    },
+    "TableCell": {
+      "properties": {
+        "row": {
+          "title": "Row",
+          "type": "integer"
+        },
+        "column": {
+          "title": "Column",
+          "type": "integer"
+        },
+        "row_span": {
+          "default": 1,
+          "title": "Row Span",
+          "type": "integer"
+        },
+        "column_span": {
+          "default": 1,
+          "title": "Column Span",
+          "type": "integer"
+        },
+        "text": {
+          "default": "",
+          "title": "Text",
+          "type": "string"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BBox"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "row",
+        "column"
+      ],
+      "title": "TableCell",
+      "type": "object"
+    },
+    "Warning": {
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "page_number": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page Number"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "title": "Warning",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string",
+      "minLength": 1
+    },
+    "document": {
+      "$ref": "#/$defs/DocumentMeta"
+    },
+    "processing": {
+      "$ref": "#/$defs/Processing"
+    },
+    "pages": {
+      "items": {
+        "$ref": "#/$defs/Page"
+      },
+      "title": "Pages",
+      "type": "array"
+    },
+    "warnings": {
+      "items": {
+        "$ref": "#/$defs/Warning"
+      },
+      "title": "Warnings",
+      "type": "array"
+    },
+    "artifacts": {
+      "items": {
+        "$ref": "#/$defs/Artifact"
+      },
+      "title": "Artifacts",
+      "type": "array"
+    }
+  },
+  "required": [
+    "document",
+    "processing"
+  ],
+  "type": "object"
+}

@@ -1,0 +1,756 @@
+openapi: 3.1.0
+info:
+  title: OpenDoc AI Control Plane API
+  version: 0.1.0
+  description: |
+    Workspace-scoped HTTP contract for the OpenDoc AI Document Intelligence Engine.
+
+    Every endpoint is scoped by the optional `X-Workspace` header (default:
+    `default`). The canonical document (see `CanonicalDocument`) is the source
+    of truth; `GET /api/v1/runs/{run_id}/result` streams that artifact.
+
+    Error shapes: upload validation failures use the structured
+    `ErrorEnvelope` `{code, message, request_id, details}`. Lookup/state errors
+    are raised through FastAPI's `HTTPException` and therefore use the
+    `HTTPError` shape `{detail}` unless noted otherwise.
+servers:
+  - url: http://localhost:8000
+    description: Local development server
+tags:
+  - name: health
+  - name: documents
+  - name: runs
+paths:
+  /healthz:
+    get:
+      tags: [health]
+      operationId: healthz
+      summary: Liveness probe
+      responses:
+        "200":
+          description: Service is alive.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+
+  /api/v1/documents:
+    post:
+      tags: [documents]
+      operationId: uploadDocument
+      summary: Upload a PDF/PNG/JPEG and enqueue processing
+      description: |
+        Validates the bytes (magic signature, size, page count), stores the
+        source object, creates a document + version + queued run, and returns
+        HTTP 202 with the run identifier used for polling.
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceHeader"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: PDF, PNG or JPEG. Max 50 MiB / 300 pages by default.
+      responses:
+        "202":
+          description: Upload accepted and a run is queued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadAccepted"
+        "413":
+          $ref: "#/components/responses/FileTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedFormat"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+    get:
+      tags: [documents]
+      operationId: listDocuments
+      summary: List documents in the workspace
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceHeader"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+            maximum: 200
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+            minimum: 0
+      responses:
+        "200":
+          description: A page of documents, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, limit, offset]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/DocumentSummary"
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+
+  /api/v1/documents/{document_id}:
+    get:
+      tags: [documents]
+      operationId: getDocument
+      summary: Get a document and its runs
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceHeader"
+        - $ref: "#/components/parameters/DocumentId"
+      responses:
+        "200":
+          description: Document detail with run history.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentDetail"
+        "404":
+          $ref: "#/components/responses/DocumentNotFound"
+
+  /api/v1/documents/{document_id}/process:
+    post:
+      tags: [documents]
+      operationId: reprocessDocument
+      summary: Queue a fresh run for the latest document version
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceHeader"
+        - $ref: "#/components/parameters/DocumentId"
+      responses:
+        "202":
+          description: A new run was queued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProcessAccepted"
+        "404":
+          $ref: "#/components/responses/DocumentNotFound"
+        "422":
+          description: "The document has no version to process (`detail: no_version`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HTTPError"
+
+  /api/v1/runs/{run_id}:
+    get:
+      tags: [runs]
+      operationId: getRunStatus
+      summary: Poll processing-run status and progress
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceHeader"
+        - $ref: "#/components/parameters/RunId"
+      responses:
+        "200":
+          description: Current run status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunStatus"
+        "404":
+          $ref: "#/components/responses/RunNotFound"
+
+  /api/v1/runs/{run_id}/result:
+    get:
+      tags: [runs]
+      operationId: getRunResult
+      summary: Fetch the canonical document JSON for a completed run
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceHeader"
+        - $ref: "#/components/parameters/RunId"
+      responses:
+        "200":
+          description: The canonical document artifact.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CanonicalDocument"
+        "404":
+          $ref: "#/components/responses/RunNotFound"
+        "409":
+          description: "Result is not ready yet (`detail: result_not_ready:<status>`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HTTPError"
+
+  /api/v1/runs/{run_id}/export:
+    get:
+      tags: [runs]
+      operationId: exportRun
+      summary: Export a completed run as Markdown, JSON or plain text
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceHeader"
+        - $ref: "#/components/parameters/RunId"
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [md, markdown, json, txt]
+            default: md
+      responses:
+        "200":
+          description: Rendered export in the requested format.
+          content:
+            text/markdown:
+              schema:
+                type: string
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CanonicalDocument"
+            text/plain:
+              schema:
+                type: string
+        "404":
+          $ref: "#/components/responses/RunNotFound"
+        "409":
+          description: "Export artifacts are not ready (`detail: export_not_ready`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HTTPError"
+
+  /api/v1/runs/{run_id}/artifacts:
+    get:
+      tags: [runs]
+      operationId: listRunArtifacts
+      summary: List stored artifacts produced by a run
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceHeader"
+        - $ref: "#/components/parameters/RunId"
+      responses:
+        "200":
+          description: Artifact index for the run.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Artifact"
+        "404":
+          $ref: "#/components/responses/RunNotFound"
+
+  /api/v1/runs/{run_id}/review:
+    post:
+      tags: [runs]
+      operationId: saveReview
+      summary: Record a human review correction against a run
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceHeader"
+        - $ref: "#/components/parameters/RunId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReviewRequest"
+      responses:
+        "200":
+          description: Review event stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [review_event_id]
+                properties:
+                  review_event_id:
+                    type: string
+                    example: rev_0123456789abcdef
+        "404":
+          $ref: "#/components/responses/RunNotFound"
+
+components:
+  parameters:
+    WorkspaceHeader:
+      name: X-Workspace
+      in: header
+      required: false
+      schema:
+        type: string
+        default: default
+      description: Workspace name; creates the workspace on first use.
+    DocumentId:
+      name: document_id
+      in: path
+      required: true
+      schema:
+        type: string
+        example: doc_0123456789abcdef
+    RunId:
+      name: run_id
+      in: path
+      required: true
+      schema:
+        type: string
+        example: run_0123456789abcdef
+
+  responses:
+    DocumentNotFound:
+      description: "Document does not exist in this workspace (`detail: document_not_found`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/HTTPError"
+    RunNotFound:
+      description: "Run does not exist in this workspace (`detail: run_not_found`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/HTTPError"
+    FileTooLarge:
+      description: "Upload exceeds the configured byte limit (`code: FILE_TOO_LARGE`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    UnsupportedFormat:
+      description: "File signature is not PDF/PNG/JPEG (`code: UNSUPPORTED_FORMAT`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    ValidationFailed:
+      description: |
+        Upload rejected. One of: `INVALID_FILE`, `PASSWORD_PROTECTED`,
+        `PAGE_LIMIT_EXCEEDED`.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+
+  schemas:
+    ErrorEnvelope:
+      type: object
+      description: Structured upload-validation error.
+      required: [code, message, request_id, details]
+      properties:
+        code:
+          type: string
+          examples: [FILE_TOO_LARGE, UNSUPPORTED_FORMAT, INVALID_FILE, PASSWORD_PROTECTED, PAGE_LIMIT_EXCEEDED]
+        message:
+          type: string
+        request_id:
+          type: string
+          description: Echo of `X-Request-Id`, or a generated `req_...` value.
+        details:
+          type: object
+          additionalProperties: true
+
+    HTTPError:
+      type: object
+      description: FastAPI default error body used by lookup/state failures.
+      required: [detail]
+      properties:
+        detail:
+          type: string
+
+    UploadAccepted:
+      type: object
+      required: [processing_run_id, document_id, status, status_url]
+      properties:
+        processing_run_id:
+          type: string
+          example: run_0123456789abcdef
+        document_id:
+          type: string
+          example: doc_0123456789abcdef
+        status:
+          type: string
+          const: queued
+        status_url:
+          type: string
+          example: /api/v1/runs/run_0123456789abcdef
+
+    ProcessAccepted:
+      type: object
+      required: [processing_run_id, status, status_url]
+      properties:
+        processing_run_id:
+          type: string
+        status:
+          type: string
+          const: queued
+        status_url:
+          type: string
+
+    DocumentSummary:
+      type: object
+      required: [document_id, display_name, status, created_at]
+      properties:
+        document_id:
+          type: string
+        display_name:
+          type: string
+        status:
+          type: string
+          example: processing
+        created_at:
+          type: string
+          format: date-time
+
+    DocumentDetail:
+      type: object
+      required: [document_id, display_name, mime_type, sha256, status, runs]
+      properties:
+        document_id:
+          type: string
+        display_name:
+          type: string
+        mime_type:
+          type: string
+        sha256:
+          type: string
+        status:
+          type: string
+        runs:
+          type: array
+          items:
+            type: object
+            required: [processing_run_id, status]
+            properties:
+              processing_run_id:
+                type: string
+              status:
+                type: string
+
+    RunStatus:
+      type: object
+      required: [processing_run_id, status, progress, attempt, updated_at]
+      properties:
+        processing_run_id:
+          type: string
+        status:
+          type: string
+          enum: [queued, processing, succeeded, failed, cancelled]
+        stage:
+          type: [string, "null"]
+          description: Current pipeline stage when processing.
+        progress:
+          type: object
+          required: [completed_pages, total_pages]
+          properties:
+            completed_pages:
+              type: integer
+            total_pages:
+              type: integer
+        attempt:
+          type: integer
+        error_code:
+          type: [string, "null"]
+        error_message:
+          type: [string, "null"]
+        updated_at:
+          type: string
+          format: date-time
+
+    Artifact:
+      type: object
+      required: [artifact_type, object_key, mime_type]
+      properties:
+        artifact_type:
+          type: string
+          examples: [markdown, canonical_document]
+        object_key:
+          type: string
+        mime_type:
+          type: string
+
+    ReviewRequest:
+      type: object
+      description: |
+        A reviewer correction. `before`/`after` are free-form element snapshots;
+        `element_id` may be null for document-level notes.
+      required: [element_id, before, after]
+      properties:
+        element_id:
+          type: [string, "null"]
+          example: el_0001
+        before:
+          type: object
+          additionalProperties: true
+        after:
+          type: object
+          additionalProperties: true
+
+    Confidence:
+      type: object
+      properties:
+        value:
+          type: [number, "null"]
+          minimum: 0
+          maximum: 1
+        kind:
+          type: string
+          default: engine_score
+        calibrated:
+          type: boolean
+          default: false
+
+    BBox:
+      type: object
+      required: [x0, y0, x1, y1, coordinate_space, origin]
+      description: |
+        Single bbox frame. `normalized_0_1` values are in [0,1] relative to the
+        rotated CropBox; `page_points_top_left` values are points. Origin is
+        always top-left, y pointing down.
+      properties:
+        x0:
+          type: number
+        y0:
+          type: number
+        x1:
+          type: number
+        y1:
+          type: number
+        coordinate_space:
+          type: string
+          enum: [normalized_0_1, page_points_top_left]
+          default: normalized_0_1
+        origin:
+          type: string
+          enum: [top_left]
+          default: top_left
+
+    Provenance:
+      type: object
+      required: [engine, page_number]
+      properties:
+        engine:
+          type: string
+        model:
+          type: [string, "null"]
+        page_number:
+          type: integer
+        source_region_id:
+          type: [string, "null"]
+
+    TableCell:
+      type: object
+      required: [row, column]
+      properties:
+        row:
+          type: integer
+        column:
+          type: integer
+        row_span:
+          type: integer
+          default: 1
+        column_span:
+          type: integer
+          default: 1
+        text:
+          type: string
+          default: ""
+        bbox:
+          oneOf:
+            - $ref: "#/components/schemas/BBox"
+            - type: "null"
+
+    Element:
+      type: object
+      required: [id, type, reading_order, bbox, provenance]
+      description: Abbreviated but contract-faithful element.
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          enum:
+            - title
+            - section_heading
+            - paragraph
+            - list
+            - list_item
+            - table
+            - table_row
+            - table_cell
+            - figure
+            - image
+            - caption
+            - formula
+            - header
+            - footer
+            - footnote
+            - page_number
+            - key_value
+            - unknown
+        text:
+          type: string
+          default: ""
+        reading_order:
+          type: integer
+        bbox:
+          $ref: "#/components/schemas/BBox"
+        confidence:
+          oneOf:
+            - $ref: "#/components/schemas/Confidence"
+            - type: "null"
+        provenance:
+          $ref: "#/components/schemas/Provenance"
+        parent_id:
+          type: [string, "null"]
+        children:
+          type: array
+          items:
+            type: string
+        attributes:
+          type: object
+          additionalProperties: true
+        row_count:
+          type: [integer, "null"]
+        column_count:
+          type: [integer, "null"]
+        cells:
+          type: [array, "null"]
+          items:
+            $ref: "#/components/schemas/TableCell"
+        header_rows:
+          type: [array, "null"]
+          items:
+            type: integer
+        structure_status:
+          type: [string, "null"]
+          enum: [full, partial, none, null]
+        html_artifact:
+          type: [string, "null"]
+
+    Page:
+      type: object
+      required: [page_number, width, height, elements]
+      properties:
+        page_number:
+          type: integer
+        width:
+          type: number
+          description: Rotated CropBox width.
+        height:
+          type: number
+          description: Rotated CropBox height.
+        bbox_reference:
+          type: string
+          default: crop_box
+        coordinate_space:
+          type: string
+          enum: [normalized_0_1, page_points_top_left]
+          default: page_points_top_left
+        rendered_image_key:
+          type: [string, "null"]
+        render_dpi:
+          type: [integer, "null"]
+        applied_rotation_deg:
+          type: integer
+          default: 0
+        deskew_angle_deg:
+          type: number
+          default: 0
+        elements:
+          type: array
+          items:
+            $ref: "#/components/schemas/Element"
+
+    CanonicalDocument:
+      type: object
+      description: Abbreviated canonical result (schema v1.0).
+      required: [schema_version, document, processing, pages]
+      properties:
+        schema_version:
+          type: string
+          example: "1.0"
+        document:
+          type: object
+          required: [id, source_name, mime_type, sha256, page_count]
+          properties:
+            id:
+              type: string
+            source_name:
+              type: string
+            mime_type:
+              type: string
+            sha256:
+              type: string
+            page_count:
+              type: integer
+            languages:
+              type: array
+              items:
+                type: string
+        processing:
+          type: object
+          required: [processing_run_id, engine, engine_version, started_at]
+          properties:
+            processing_run_id:
+              type: string
+            engine:
+              type: string
+            engine_version:
+              type: string
+            pipeline_profile:
+              type: string
+              default: balanced-v1
+            model_versions:
+              type: object
+              additionalProperties:
+                type: string
+            started_at:
+              type: string
+              format: date-time
+            completed_at:
+              type: [string, "null"]
+              format: date-time
+        pages:
+          type: array
+          items:
+            $ref: "#/components/schemas/Page"
+        warnings:
+          type: array
+          items:
+            type: object
+            required: [code, message]
+            properties:
+              code:
+                type: string
+              message:
+                type: string
+              page_number:
+                type: [integer, "null"]
+        artifacts:
+          type: array
+          items:
+            type: object
+            required: [artifact_type, object_key, mime_type]
+            properties:
+              artifact_type:
+                type: string
+              object_key:
+                type: string
+              mime_type:
+                type: string
+              size_bytes:
+                type: [integer, "null"]
+              checksum:
+                type: [string, "null"]

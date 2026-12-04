@@ -1,0 +1,63 @@
+# syntax=docker/dockerfile:1
+# OpenDoc AI — background worker image.
+#
+# Build from the repository root so the context contains pyproject.toml and
+# the python/ package tree:
+#
+#   docker build -f infra/docker/Dockerfile.worker -t opendoc-worker .
+#
+# Run (every OPENDOC_* variable is read straight through by pydantic-settings
+# into opendoc_ai.config.Settings):
+#
+#   docker run --rm \
+#     -e OPENDOC_DATABASE_URL=sqlite:////data/opendoc.db \
+#     -e OPENDOC_WORKER_POLL_INTERVAL_SECONDS=1 \
+#     -v opendoc-data:/data \
+#     opendoc-worker
+#
+# No port is exposed: the worker only polls the database for queued runs and
+# writes artifacts, it never serves HTTP.
+
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# Runtime defaults for the worker. Each of these can be overridden at run time
+# with the matching OPENDOC_* environment variable, e.g.
+#   -e OPENDOC_MAX_UPLOAD_BYTES=104857600
+ENV OPENDOC_DATA_DIR=/data \
+    OPENDOC_DATABASE_URL=sqlite:////data/opendoc.db \
+    OPENDOC_WORKER_ENABLED=true \
+    OPENDOC_WORKER_POLL_INTERVAL_SECONDS=0.5 \
+    OPENDOC_WORKER_MAX_ATTEMPTS=3
+
+# Keep the base slim: PyMuPDF ships manylinux cp312 wheels, so no compiler is
+# needed. Add OCR system libs (tesseract-ocr and friends) only in a derived
+# image when an optional OCR engine is actually enabled.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY pyproject.toml ./
+COPY python ./python
+
+# Install the project plus runtime deps that opendoc_ai.config (pydantic-settings)
+# and opendoc_ai.db (sqlalchemy) need but that are not yet in pyproject.toml.
+RUN pip install --no-cache-dir . pydantic-settings sqlalchemy
+
+# Dedicated non-root runtime user. /data holds the SQLite database and the
+# local object store, so it must be writable by that user.
+RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin appuser \
+    && mkdir -p /data \
+    && chown -R appuser:appuser /data /app
+
+USER appuser
+
+VOLUME ["/data"]
+
+ENTRYPOINT ["python", "-m", "opendoc_ai.workers.worker"]

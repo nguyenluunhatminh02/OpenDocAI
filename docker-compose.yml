@@ -1,0 +1,138 @@
+# OpenDoc AI — local / self-hosted stack.
+#
+# Default (no profiles): api + worker + web, backed by SQLite under ./data.
+#   docker compose up --build
+#
+# Optional Postgres (profile "postgres"): point OPENDOC_DATABASE_URL at it.
+#   docker compose --profile postgres up --build
+#
+# Optional S3-compatible storage (profile "s3", SeaweedFS — NOT MinIO).
+#   docker compose --profile s3 up --build
+#
+# Configuration lives in .env (copy .env.example -> .env). Compose reads .env
+# automatically for interpolation; every value below has a safe default so the
+# stack is valid even before .env exists.
+
+x-app-common: &app-common
+  image: ${OPENDOC_API_IMAGE:-opendoc-ai-api:local}
+  build:
+    context: .
+    dockerfile: ${OPENDOC_API_DOCKERFILE:-infra/docker/Dockerfile.api}
+  restart: unless-stopped
+  environment:
+    OPENDOC_DATA_DIR: /data
+    # SQLite by default, stored on the ./data volume (host) mounted at /data.
+    OPENDOC_DATABASE_URL: ${OPENDOC_DATABASE_URL:-sqlite:////data/opendoc.db}
+    OPENDOC_S3_ENDPOINT: ${OPENDOC_S3_ENDPOINT:-}
+    OPENDOC_S3_BUCKET: ${OPENDOC_S3_BUCKET:-}
+    OPENDOC_S3_ACCESS_KEY: ${OPENDOC_S3_ACCESS_KEY:-}
+    OPENDOC_S3_SECRET_KEY: ${OPENDOC_S3_SECRET_KEY:-}
+    OPENDOC_MAX_UPLOAD_BYTES: ${OPENDOC_MAX_UPLOAD_BYTES:-52428800}
+    OPENDOC_MAX_PAGES: ${OPENDOC_MAX_PAGES:-300}
+    OPENDOC_DEFAULT_PIPELINE_PROFILE: ${OPENDOC_DEFAULT_PIPELINE_PROFILE:-balanced-v1}
+    OPENDOC_RENDER_DPI: ${OPENDOC_RENDER_DPI:-200}
+    OPENDOC_ENABLE_OCR: ${OPENDOC_ENABLE_OCR:-true}
+    OPENDOC_OCR_LANGUAGE: ${OPENDOC_OCR_LANGUAGE:-vie+eng}
+    OPENDOC_WORKER_ENABLED: ${OPENDOC_WORKER_ENABLED:-true}
+    OPENDOC_WORKER_POLL_INTERVAL_SECONDS: ${OPENDOC_WORKER_POLL_INTERVAL_SECONDS:-0.5}
+    OPENDOC_WORKER_MAX_ATTEMPTS: ${OPENDOC_WORKER_MAX_ATTEMPTS:-3}
+    OPENDOC_LLM_PROVIDER: ${OPENDOC_LLM_PROVIDER:-}
+    OPENDOC_LLM_API_KEY: ${OPENDOC_LLM_API_KEY:-}
+  volumes:
+    - ./data:/data
+
+services:
+  # FastAPI control plane (opendoc_ai.api.app:app).
+  api:
+    <<: *app-common
+    command:
+      - uvicorn
+      - opendoc_ai.api.app:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+    ports:
+      - "${OPENDOC_API_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_started
+        required: false
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz').status == 200 else 1)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  # Same image as api, but runs the background queue worker instead of uvicorn.
+  worker:
+    <<: *app-common
+    command: ["python", "-m", "opendoc_ai.workers.worker"]
+    depends_on:
+      api:
+        condition: service_started
+        required: false
+      db:
+        condition: service_started
+        required: false
+
+  # Next.js UI (apps/web).
+  web:
+    image: ${OPENDOC_WEB_IMAGE:-opendoc-ai-web:local}
+    build:
+      context: .
+      dockerfile: ${OPENDOC_WEB_DOCKERFILE:-infra/docker/Dockerfile.web}
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-http://localhost:8000}
+      PORT: "3000"
+    ports:
+      - "${OPENDOC_WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_started
+        required: false
+
+  # Optional PostgreSQL. Enable with: --profile postgres
+  db:
+    image: postgres:16-alpine
+    profiles: ["postgres"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-opendoc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+      POSTGRES_DB: ${POSTGRES_DB:-opendoc}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-opendoc} -d ${POSTGRES_DB:-opendoc}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # Optional S3-compatible object storage (SeaweedFS, not MinIO).
+  # Enable with: --profile s3
+  # Then set OPENDOC_S3_ENDPOINT=http://s3:8333 and OPENDOC_S3_BUCKET=opendoc.
+  s3:
+    image: chrislusf/seaweedfs:3.71
+    profiles: ["s3"]
+    restart: unless-stopped
+    command: ["server", "-dir=/data", "-s3", "-s3.port=8333"]
+    ports:
+      - "${SEAWEEDFS_S3_PORT:-8333}:8333"
+    volumes:
+      - s3data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/ || exit 0"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  pgdata:
+  s3data:

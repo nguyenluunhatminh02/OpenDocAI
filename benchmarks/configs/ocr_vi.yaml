@@ -1,0 +1,86 @@
+# Benchmark configuration for Vietnamese OCR engine comparison.
+#
+# This config compares multiple OCR engines on Vietnamese text extraction.
+# Engines are run over the same manifest samples, and CER/WER metrics are
+# computed against ground truth transcriptions.
+#
+# Usage:
+#   python -m benchmarks.runner --config benchmarks/configs/ocr_vi.yaml \\
+#                                --manifest datasets/manifests/vi_ocr.json
+#
+# Note: Heavy dependencies (docling, paddleocr, pytesseract) are import-guarded.
+# The runner will skip engines whose dependencies are not installed.
+
+# Metadata
+name: "Vietnamese OCR Comparison"
+description: |
+  Compare OCR engines on Vietnamese document text extraction.
+  Measures character error rate (CER) and word error rate (WER) against
+  ground truth transcriptions.
+
+# Dataset reference
+dataset:
+  name: "vi_ocr_benchmark"
+  language: "vi"
+  license: "See dataset manifest for licensing details"
+  notes: |
+    Samples should include diverse Vietnamese text: printed documents, forms,
+    tables, mixed Vietnamese/English content. Ground truth must be manually
+    verified for accuracy.
+
+# Engines to benchmark
+engines:
+  # Native PDF text extraction (baseline for text-layer PDFs)
+  native-pdf:
+    description: "Extract text from native PDF text layer (no OCR)"
+    # No additional parameters needed
+
+  # Tesseract OCR
+  tesseract:
+    description: "Tesseract OCR with Vietnamese language model"
+    language: "vie+eng"  # Vietnamese + English
+    dpi: 300  # Render PDF pages at this DPI before OCR
+
+  # Docling (IBM's document intelligence library)
+  docling:
+    description: "Docling document converter"
+    # Docling handles PDF natively, no extra params needed
+
+  # PaddleOCR
+  paddleocr:
+    description: "PaddleOCR with Vietnamese language"
+    language: "vi"
+    # PaddleOCR auto-detects text orientation
+
+# Metrics configuration
+metrics:
+  primary:
+    - "cer"  # Character Error Rate
+    - "wer"  # Word Error Rate
+
+  # Optional: additional metrics (not yet implemented in runner)
+  # secondary:
+  #   - "bbox_iou"  # Bounding box IoU (requires aligned bboxes)
+  #   - "table_cell_f1"  # Table cell extraction F1
+
+# Reporting
+reporting:
+  format:
+    - "json"  # Detailed per-sample results
+    - "markdown"  # Human-readable summary
+
+  output_dir: "benchmarks/reports"
+
+  # Include per-sample breakdown in Markdown report
+  include_sample_details: true
+
+# Reproducibility
+reproducibility:
+  # Pin engine versions for reproducible benchmarks
+  engine_versions:
+    tesseract: "5.3.0"  # tesseract --version
+    docling: "2.0.0"  # pip show docling | grep Version
+    paddleocr: "2.7.0"  # pip show paddleocr | grep Version
+
+  # Record environment details
+  record_environment: true  # Python version, OS, etc.

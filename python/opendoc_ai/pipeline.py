@@ -137,6 +137,17 @@ def run_pipeline(
 
             if decision.route.value == "native":
                 elements = _native_elements(pg, page_number)
+                # Optional typed layout classification (guarded).  Only adopt the
+                # classified elements when they preserve the native text, so no
+                # extracted content is ever lost by the heuristic.
+                try:
+                    from opendoc_ai.layout.detector import to_elements as _layout_elements
+
+                    layout_elements = _layout_elements(pg, page_number)
+                    if layout_elements and _same_text(elements, layout_elements):
+                        elements = layout_elements
+                except Exception:
+                    pass  # Layout classification is optional; keep native text.
                 if not elements:
                     warnings.append(
                         Warning(code="EMPTY_PAGE", message="No text extracted.", page_number=page_number)
@@ -170,6 +181,19 @@ def run_pipeline(
                             page_number=page_number,
                         )
                     )
+
+            # Append table elements if available (guarded, additive).
+            try:
+                from opendoc_ai.tables.extractor import extract_tables
+
+                table_elements = extract_tables(pg, page_number)
+                if table_elements:
+                    base_order = len(elements)
+                    for idx, tel in enumerate(table_elements):
+                        tel.reading_order = base_order + idx
+                    elements.extend(table_elements)
+            except Exception:
+                pass  # Table extraction is optional; never break the pipeline.
 
             for el in elements:
                 languages.add("vi" if any(c in el.text.lower() for c in "ăâđêôơư") else "en")

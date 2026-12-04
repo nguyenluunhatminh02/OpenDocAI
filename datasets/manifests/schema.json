@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opendoc.ai/schemas/dataset-manifest.schema.json",
+  "title": "OpenDoc AI Dataset Manifest",
+  "description": "Manifest describing a collection of documents used for evaluation, benchmarking and regression testing. Each sample points at a document and optionally carries its reference transcription and structured fields.",
+  "type": "object",
+  "required": ["schema_version", "samples"],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0",
+      "description": "Manifest format version."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Human-readable dataset name."
+    },
+    "description": {
+      "type": "string",
+      "description": "What the dataset contains and how it was produced."
+    },
+    "generator": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Script or tool that produced the manifest, when applicable."
+    },
+    "samples": {
+      "type": "array",
+      "minItems": 1,
+      "description": "One entry per document.",
+      "items": {
+        "$ref": "#/$defs/sample"
+      }
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "sample": {
+      "type": "object",
+      "required": [
+        "id",
+        "path",
+        "split",
+        "license",
+        "source",
+        "document_type",
+        "language"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._-]+$",
+          "description": "Stable, unique sample identifier."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Path to the document. Relative paths resolve against the manifest directory."
+        },
+        "split": {
+          "type": "string",
+          "enum": ["train", "val", "test"],
+          "description": "Dataset split this sample belongs to."
+        },
+        "license": {
+          "type": "string",
+          "minLength": 1,
+          "description": "License or provenance marker, e.g. 'synthetic', 'CC-BY-4.0'."
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Origin of the document, e.g. a generator script or a public corpus."
+        },
+        "document_type": {
+          "type": "string",
+          "enum": ["invoice", "report", "receipt", "contract", "form", "other"],
+          "description": "Coarse document category."
+        },
+        "language": {
+          "type": "string",
+          "enum": ["vi", "en", "vi-en"],
+          "description": "Primary language(s) of the document."
+        },
+        "ground_truth_text": {
+          "type": "string",
+          "description": "Reference transcription, in reading order."
+        },
+        "ground_truth_fields": {
+          "type": "object",
+          "description": "Reference key/value fields extracted from the document.",
+          "additionalProperties": {
+            "type": ["string", "number", "boolean", "null"]
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

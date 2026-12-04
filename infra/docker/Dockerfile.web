@@ -1,0 +1,110 @@
+# syntax=docker/dockerfile:1.6
+# =============================================================================
+# Multi-stage Dockerfile for apps/web (Next.js 14 + React 18)
+#
+# Build context: repository root (COPY paths are apps/web/...).
+#   docker build -f infra/docker/Dockerfile.web -t opendoc-web .
+#
+# Stages:
+#   deps    - install node_modules (lockfile-preferring, npm ci / npm install)
+#   builder - compile the production Next.js bundle and normalise the output
+#   runner  - minimal, non-root image serving `next start` on 0.0.0.0:3000
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# Stage 1: deps — install dependencies (dev deps included: next build needs them)
+# ---------------------------------------------------------------------------
+FROM node:20-alpine AS deps
+# libc6-compat is required by some Next.js native modules on alpine/musl.
+RUN apk add --no-cache libc6-compat
+
+WORKDIR /app
+
+# Copy only manifests first so this layer is cached until they change.
+COPY apps/web/package.json apps/web/package-lock.json* apps/web/pnpm-lock.yaml* apps/web/yarn.lock* ./
+
+# Prefer a lockfile for reproducibility; fall back to `npm install` when the
+# scaffold has none. Full install (not --omit=dev) so `next build` can run.
+RUN set -eux; \
+    if [ -f package-lock.json ]; then \
+      npm ci --no-audit --no-fund; \
+    elif [ -f pnpm-lock.yaml ]; then \
+      corepack enable pnpm && pnpm install --frozen-lockfile; \
+    elif [ -f yarn.lock ]; then \
+      yarn install --frozen-lockfile; \
+    else \
+      npm install --no-audit --no-fund; \
+    fi
+
+# ---------------------------------------------------------------------------
+# Stage 2: builder — compile and normalise the runnable output into /out
+# ---------------------------------------------------------------------------
+FROM node:20-alpine AS builder
+WORKDIR /app
+
+ENV NEXT_TELEMETRY_DISABLED=1 \
+    NODE_ENV=production
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY apps/web/ ./
+
+# Ensure public/ exists so downstream COPY never fails on a fresh scaffold.
+RUN mkdir -p public
+
+RUN npm run build
+
+# Normalise to a single /out tree the runner can copy unconditionally.
+#  - standalone output present  -> copy server.js + .next/static + public
+#  - otherwise                  -> copy full .next + node_modules + package.json
+#    so `next start` works from a regular production install.
+RUN set -eux; \
+    mkdir -p /out; \
+    if [ -f .next/standalone/server.js ]; then \
+      cp -a .next/standalone/. /out/; \
+      mkdir -p /out/.next; \
+      cp -a .next/static /out/.next/static; \
+      cp -a public /out/public; \
+    else \
+      cp -a .next /out/.next; \
+      cp -a public /out/public; \
+      cp -a package.json /out/package.json; \
+      cp -a node_modules /out/node_modules; \
+    fi
+
+# ---------------------------------------------------------------------------
+# Stage 3: runner — production, non-root, listens on 0.0.0.0:3000
+# ---------------------------------------------------------------------------
+FROM node:20-alpine AS runner
+WORKDIR /app
+
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0
+
+# tini as PID 1 for correct signal forwarding; dedicated unprivileged user.
+RUN apk add --no-cache tini \
+    && addgroup -g 1001 -S nodejs \
+    && adduser  -S nextjs -u 1001
+
+COPY --from=builder --chown=nextjs:nodejs /out/ ./
+
+# Entrypoint picks the standalone server when present, otherwise falls back to
+# `next start` (node_modules/.bin/next is present in the non-standalone tree).
+RUN printf '%s\n' \
+      '#!/bin/sh' \
+      'set -e' \
+      'if [ -f /app/server.js ]; then' \
+      '  exec node /app/server.js' \
+      'else' \
+      '  exec ./node_modules/.bin/next start -H 0.0.0.0 -p "${PORT:-3000}"' \
+      'fi' \
+      > /app/entrypoint.sh \
+    && chmod +x /app/entrypoint.sh
+
+USER nextjs
+
+EXPOSE 3000
+
+ENTRYPOINT ["/sbin/tini", "--"]
+CMD ["/app/entrypoint.sh"]
