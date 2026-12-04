@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -267,6 +268,163 @@ def run_benchmark_from_config(
     return report
 
 
+def run_smoke_benchmark(
+    manifest_path: Path,
+    output_dir: Path | None = None,
+    date_str: str = "2026-12-04",
+) -> dict[str, Any]:
+    """Run a smoke benchmark using NativePdfEngine on the sample dataset.
+
+    This is a minimal validation that the benchmark infrastructure works.
+    It uses the engine's own extracted text as the reference (so CER/WER will be 0),
+    and records per-sample timing and element counts.
+
+    Args:
+        manifest_path: Path to manifest JSON file.
+        output_dir: Directory for reports. Defaults to benchmarks/reports.
+        date_str: Date string for report filename (e.g., "2026-12-04").
+
+    Returns:
+        Smoke benchmark results dictionary.
+    """
+    try:
+        from opendoc_ai.engines.native_pdf import NativePdfEngine
+        from opendoc_ai.eval.runner import load_manifest
+    except ImportError as e:
+        raise RuntimeError(f"Smoke benchmark requires opendoc_ai modules: {e}")
+
+    samples = load_manifest(manifest_path)
+    if not samples:
+        raise ValueError(f"Manifest is empty: {manifest_path}")
+
+    engine = NativePdfEngine()
+    results: list[dict[str, Any]] = []
+    total_elements = 0
+    total_time_ms = 0.0
+
+    for sample in samples:
+        sample_path = Path(sample.path)
+        started = time.perf_counter()
+        try:
+            canonical = engine.process(
+                sample_path,
+                document_id=sample.id,
+                processing_run_id=f"smoke-{date_str}",
+            )
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            element_count = sum(len(pg.elements) for pg in canonical.pages)
+            total_elements += element_count
+            total_time_ms += elapsed_ms
+
+            results.append({
+                "id": sample.id,
+                "path": sample_path.name,
+                "pages": len(canonical.pages),
+                "elements": element_count,
+                "duration_ms": round(elapsed_ms, 2),
+                "status": "ok",
+            })
+        except Exception as exc:
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            results.append({
+                "id": sample.id,
+                "path": sample_path.name,
+                "pages": 0,
+                "elements": 0,
+                "duration_ms": round(elapsed_ms, 2),
+                "status": "error",
+                "error": f"{type(exc).__name__}: {exc}",
+            })
+
+    successful = [r for r in results if r["status"] == "ok"]
+    report = {
+        "type": "smoke-benchmark",
+        "description": "Minimal validation that the benchmark infrastructure works. Uses NativePdfEngine on sample dataset. CER/WER are not meaningful here (engine text = reference).",
+        "date": date_str,
+        "manifest": str(manifest_path),
+        "engine": "native-pdf",
+        "engine_version": engine.version,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "samples": results,
+        "aggregate": {
+            "total_samples": len(results),
+            "successful_samples": len(successful),
+            "failed_samples": len(results) - len(successful),
+            "total_elements": total_elements,
+            "mean_elements_per_sample": total_elements / len(successful) if successful else 0.0,
+            "total_duration_ms": round(total_time_ms, 2),
+            "mean_duration_ms": round(total_time_ms / len(successful), 2) if successful else 0.0,
+        },
+    }
+
+    # Write reports
+    if output_dir is None:
+        output_dir = Path(__file__).parent / "reports"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    json_path = output_dir / f"smoke-{date_str}.json"
+    json_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"[smoke-benchmark] JSON report: {json_path}")
+
+    md_path = output_dir / f"smoke-{date_str}.md"
+    md_content = _generate_smoke_markdown(report)
+    md_path.write_text(md_content, encoding="utf-8")
+    print(f"[smoke-benchmark] Markdown report: {md_path}")
+
+    return report
+
+
+def _generate_smoke_markdown(report: dict[str, Any]) -> str:
+    """Generate Markdown for smoke benchmark report."""
+    lines = [
+        "# Smoke Benchmark Report",
+        "",
+        f"**Date:** {report.get('date', 'N/A')}",
+        f"**Engine:** {report.get('engine', 'N/A')} (v{report.get('engine_version', 'N/A')})",
+        f"**Manifest:** {report.get('manifest', 'N/A')}",
+        f"**Timestamp:** {report.get('timestamp', 'N/A')}",
+        "",
+        "> **Note:** This is a smoke benchmark for infrastructure validation only.",
+        "> CER/WER are not meaningful here (engine text = reference).",
+        "> For quality claims, run a full benchmark with ground-truth transcriptions.",
+        "",
+        "## Summary",
+        "",
+        f"- Total samples: {report['aggregate']['total_samples']}",
+        f"- Successful: {report['aggregate']['successful_samples']}",
+        f"- Failed: {report['aggregate']['failed_samples']}",
+        f"- Total elements extracted: {report['aggregate']['total_elements']}",
+        f"- Mean elements per sample: {report['aggregate']['mean_elements_per_sample']:.1f}",
+        f"- Total duration: {report['aggregate']['total_duration_ms']:.2f} ms",
+        f"- Mean duration per sample: {report['aggregate']['mean_duration_ms']:.2f} ms",
+        "",
+        "## Per-Sample Results",
+        "",
+        "| Sample ID | Pages | Elements | Duration (ms) | Status |",
+        "|-----------|-------|----------|---------------|--------|",
+    ]
+
+    for sample in report["samples"]:
+        status_icon = "OK" if sample["status"] == "ok" else "FAIL"
+        lines.append(
+            f"| {sample['id']} | {sample['pages']} | {sample['elements']} "
+            f"| {sample['duration_ms']:.2f} | {status_icon} |"
+        )
+
+    lines.append("")
+
+    # Show errors if any
+    failed = [s for s in report["samples"] if s["status"] == "error"]
+    if failed:
+        lines.append("## Errors")
+        lines.append("")
+        for sample in failed:
+            lines.append(f"- **{sample['id']}**: {sample.get('error', 'Unknown error')}")
+        lines.append("")
+
+    return "\n".join(lines)
+
+
 def generate_markdown_report(report: dict[str, Any]) -> str:
     """Generate a Markdown summary of benchmark results.
 
@@ -346,8 +504,9 @@ def main() -> int:
     parser.add_argument(
         "--config",
         type=Path,
-        required=True,
-        help="Path to benchmark config YAML file",
+        required=False,
+        default=None,
+        help="Path to benchmark config YAML file (required unless --smoke)",
     )
     parser.add_argument(
         "--manifest",
@@ -361,11 +520,25 @@ def main() -> int:
         default=None,
         help="Output directory for reports (default: benchmarks/reports)",
     )
+    parser.add_argument(
+        "--smoke",
+        action="store_true",
+        help="Run smoke benchmark with NativePdfEngine (element counts + timings)",
+    )
+    parser.add_argument(
+        "--date",
+        type=str,
+        default="2026-12-04",
+        help="Date string for smoke report filename (default: 2026-12-04)",
+    )
 
     args = parser.parse_args()
 
     try:
-        run_benchmark_from_config(args.config, args.manifest, args.output_dir)
+        if args.smoke:
+            run_smoke_benchmark(args.manifest, args.output_dir, args.date)
+        else:
+            run_benchmark_from_config(args.config, args.manifest, args.output_dir)
         return 0
     except Exception as e:
         print(f"Error: {type(e).__name__}: {e}", file=sys.stderr)

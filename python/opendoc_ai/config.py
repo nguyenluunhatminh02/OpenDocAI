@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     render_dpi: int = 200
     enable_ocr: bool = True
     ocr_language: str = "vie+eng"
+    render_page_images: bool = False  # Persist rendered PNGs to object store (opt-in)
 
     # Worker
     worker_enabled: bool = True

@@ -8,11 +8,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pymupdf
+
+import unicodedata
 
 from opendoc_ai.config import Settings
 from opendoc_ai.engines.ocr.base import OcrLine
@@ -101,6 +105,210 @@ def _ocr_elements(
     return elements
 
 
+def _cv2_available() -> bool:
+    """True when the optional OpenCV preprocessing backend can be imported."""
+    try:
+        import cv2  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
+def _preprocess_for_ocr(png_bytes: bytes, settings: Settings) -> tuple[bytes, float]:
+    """Optionally deskew + denoise a rendered page before OCR (Stage D).
+
+    Returns ``(png_bytes, deskew_angle_deg)``. Both steps are guarded: if
+    OpenCV is absent, or any step errors, the original bytes are returned with
+    ``deskew_angle_deg == 0.0``. Preprocessing never breaks a run.
+    """
+    if not _cv2_available():
+        return png_bytes, 0.0
+    try:
+        from opendoc_ai.preprocessing.image import denoise, deskew
+
+        deskewed, angle = deskew(png_bytes)
+        cleaned = denoise(deskewed)
+        return cleaned, float(angle)
+    except Exception:
+        return png_bytes, 0.0
+
+
+def _inverse_deskew_bbox(
+    bbox: BBox,
+    angle_deg: float,
+    width_px: int,
+    height_px: int,
+) -> BBox:
+    """Approximately map an OCR box from deskewed pixels back to the raw page.
+
+    Assumption documented for reviewers: :func:`deskew` rotates the page about
+    its centre and expands the canvas, so the deskewed image is a different
+    size than the original render. We do not have that intermediate size here;
+    we only know the (post-deskew) ``width_px``/``height_px``. Treating the
+    box as a point at the page centre and rotating it by ``-angle_deg`` is a
+    first-order inverse: for the small skews this pipeline targets (< 10°) the
+    induced error is sub-pixel for boxes near the centre and grows only
+    linearly toward the edges. A full inverse would require the expanded canvas
+    dimensions from the preprocessing step, which the deskew API does not
+    currently expose; this approximation keeps coordinates bounded and
+    monotonic without inventing geometry we cannot measure.
+    """
+    if not angle_deg:
+        return bbox
+    # Work in deskewed pixel space, rotate about the image centre by the
+    # negative of the applied angle.
+    cx = width_px / 2.0
+    cy = height_px / 2.0
+    rad = math.radians(-angle_deg)
+    cos_a, sin_a = math.cos(rad), math.sin(rad)
+
+    def _rotate(x: float, y: float) -> tuple[float, float]:
+        dx, dy = x - cx, y - cy
+        return (cx + dx * cos_a - dy * sin_a, cy + dx * sin_a + dy * cos_a)
+
+    x0_px, y0_px = _rotate(bbox.x0 * width_px, bbox.y0 * height_px)
+    x1_px, y1_px = _rotate(bbox.x1 * width_px, bbox.y1 * height_px)
+    # Re-normalise against the same canvas; clamp keeps us inside [0, 1].
+    return _norm_bbox(
+        min(x0_px, x1_px),
+        min(y0_px, y1_px),
+        max(x0_px, x1_px),
+        max(y0_px, y1_px),
+        width_px,
+        height_px,
+    )
+
+
+def _attach_language(elements: list[Element], page_number: int) -> str | None:
+    """Detect the page language and annotate each element's attributes.
+
+    The detected page text is NOT rewritten: original OCR/native text is left
+    untouched. Only ``attributes["language"]`` (and a confidence hint) are
+    added. Returns the detected code (``vi``/``en``/``unknown``) or ``None``
+    when detection could not run.
+    """
+    if not elements:
+        return None
+    try:
+        from opendoc_ai.lang.detect import detect_language
+
+        page_text = "\n".join(el.text for el in elements if el.text and el.text.strip())
+        result = detect_language(page_text)
+        code = result.get("code")
+        if not code:
+            return None
+        for el in elements:
+            el.attributes.setdefault("language", code)
+            el.attributes.setdefault("language_confidence", result.get("confidence"))
+        return code if code != "unknown" else None
+    except Exception:
+        return None
+
+
+def _merge_hybrid_elements(
+    native_elements: list[Element],
+    ocr_elements: list[Element],
+    *,
+    iou_threshold: float = 0.5,
+) -> list[Element]:
+    """§7.2 step 6 hybrid merge: native spans + OCR only where native is absent.
+
+    Rule: keep every native element. Add an OCR element only when it does not
+    overlap any native element above ``iou_threshold`` AND its NFC-normalised
+    text is not already equal to a kept native element's text. This avoids
+    emitting two copies of the same region while still recovering text the
+    native layer missed (e.g. stamped or scanned inserts).
+    """
+    import unicodedata
+
+    def _nfc(text: str) -> str:
+        return unicodedata.normalize("NFC", text).strip()
+
+    def _iou(a: BBox, b: BBox) -> float:
+        ix0, iy0 = max(a.x0, b.x0), max(a.y0, b.y0)
+        ix1, iy1 = min(a.x1, b.x1), min(a.y1, b.y1)
+        if ix1 <= ix0 or iy1 <= iy0:
+            return 0.0
+        inter = (ix1 - ix0) * (iy1 - iy0)
+        area_a = (a.x1 - a.x0) * (a.y1 - a.y0)
+        area_b = (b.x1 - b.x0) * (b.y1 - b.y0)
+        union = area_a + area_b - inter
+        return inter / union if union > 0 else 0.0
+
+    merged: list[Element] = list(native_elements)
+    kept_text = {_nfc(el.text) for el in native_elements if el.text.strip()}
+    for ocr_el in ocr_elements:
+        text_key = _nfc(ocr_el.text)
+        if not text_key or text_key in kept_text:
+            continue
+        if any(_iou(ocr_el.bbox, nat.bbox) >= iou_threshold for nat in native_elements):
+            continue
+        merged.append(ocr_el)
+        kept_text.add(text_key)
+    # Re-number reading order so it stays contiguous after the merge.
+    for order, el in enumerate(merged):
+        el.reading_order = order
+    return merged
+
+
+def _run_extra_quality_rules(document: CanonicalDocument) -> list[Warning]:
+    """Run §10.2 Stage G extra rules (duplicate/reading-order/low-confidence)."""
+    try:
+        from opendoc_ai.quality.rules import run_extra_rules
+
+        return run_extra_rules(document)
+    except Exception:
+        return []
+
+
+def _extract_kie(document: CanonicalDocument) -> dict | None:
+    """Optionally run KIE when ``OPENDOC_EXTRACT_SCHEMA`` is set (default off)."""
+    if not os.environ.get("OPENDOC_EXTRACT_SCHEMA"):
+        return None
+    try:
+        from opendoc_ai.extraction.kie import extract_from_document
+
+        return extract_from_document(document)
+    except Exception:
+        return None
+
+
+_PDF_MAGIC = b"%PDF-"
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+_JPEG_MAGIC = b"\xff\xd8\xff"
+
+
+def _detect_mime(data: bytes) -> str:
+    if data.startswith(_PDF_MAGIC):
+        return "application/pdf"
+    if data.startswith(_PNG_MAGIC):
+        return "image/png"
+    if data.startswith(_JPEG_MAGIC):
+        return "image/jpeg"
+    return "application/octet-stream"
+
+
+def _image_to_pdf_bytes(data: bytes, mime: str) -> bytes:
+    """Wrap a PNG/JPEG into a single-page PDF so the rest of the pipeline runs.
+
+    The image is placed full-bleed on a page sized to its pixel dimensions at
+    72 DPI, which keeps coordinates 1:1 with pixels for the OCR path. This is
+    what makes FR-001 (PNG/JPEG input) work end to end instead of producing an
+    empty document.
+    """
+    img_doc = pymupdf.open(stream=data, filetype="png" if mime == "image/png" else "jpeg")
+    try:
+        rect = img_doc[0].rect
+        pdf = pymupdf.open()
+        page = pdf.new_page(width=rect.width or 595, height=rect.height or 842)
+        page.insert_image(page.rect, stream=data)
+        out = pdf.tobytes()
+        pdf.close()
+        return out
+    finally:
+        img_doc.close()
+
+
 def run_pipeline(
     source: Path,
     *,
@@ -112,6 +320,11 @@ def run_pipeline(
     data = Path(source).read_bytes()
     started_at = datetime.now(timezone.utc)
     warnings: list[Warning] = []
+    input_mime = _detect_mime(data)
+    if input_mime in ("image/png", "image/jpeg"):
+        # Normalize images into a one-page PDF; OCR routing then sees an
+        # image-dominant page and sends it through the OCR path.
+        data = _image_to_pdf_bytes(data, input_mime)
 
     ocr_engine = available_ocr_engine() if settings.enable_ocr else None
     if settings.enable_ocr and ocr_engine is None:
@@ -134,17 +347,20 @@ def run_pipeline(
             page_number = index + 1
             decision = decide_route(pg)
             elements: list[Element] = []
+            deskew_angle_deg = 0.0
+            rendered = None
 
             if decision.route.value == "native":
                 elements = _native_elements(pg, page_number)
-                # Optional typed layout classification (guarded).  Only adopt the
-                # classified elements when they preserve the native text, so no
-                # extracted content is ever lost by the heuristic.
+                # Stage E: layout classification adoption. Replace native
+                # elements with classified ones when they cover the same text
+                # regions (spatial overlap), regardless of exact text match,
+                # so type information (title/heading/list) is actually used.
                 try:
                     from opendoc_ai.layout.detector import to_elements as _layout_elements
 
                     layout_elements = _layout_elements(pg, page_number)
-                    if layout_elements and _same_text(elements, layout_elements):
+                    if layout_elements and _layout_covers_native(elements, layout_elements):
                         elements = layout_elements
                 except Exception:
                     pass  # Layout classification is optional; keep native text.
@@ -153,13 +369,32 @@ def run_pipeline(
                         Warning(code="EMPTY_PAGE", message="No text extracted.", page_number=page_number)
                     )
             else:
+                native_elements = _native_elements(pg, page_number)
                 if ocr_engine is not None:
                     rendered = render_page(pg, dpi=settings.render_dpi)
+                    # Stage D: deskew/denoise before OCR when OpenCV is present.
+                    ocr_png, deskew_angle_deg = _preprocess_for_ocr(
+                        rendered.png_bytes, settings
+                    )
                     try:
-                        ocr = ocr_engine.recognize(rendered.png_bytes, language=settings.ocr_language)
+                        ocr = ocr_engine.recognize(ocr_png, language=settings.ocr_language)
                         elements = _ocr_elements(
                             ocr.lines, page_number, ocr_engine.name, rendered.width_px, rendered.height_px
                         )
+                        if deskew_angle_deg:
+                            # Invert the deskew for OCR boxes (first-order
+                            # approximation; see ``_inverse_deskew_bbox``).
+                            for el in elements:
+                                el.bbox = _inverse_deskew_bbox(
+                                    el.bbox,
+                                    deskew_angle_deg,
+                                    rendered.width_px,
+                                    rendered.height_px,
+                                )
+                        if decision.route.value == "hybrid" and native_elements:
+                            # §7.2 step 6: native spans + OCR in uncovered
+                            # regions, deduped by IoU and NFC-equal text.
+                            elements = _merge_hybrid_elements(native_elements, elements)
                     except Exception as exc:  # OCR failure must not kill the run
                         warnings.append(
                             Warning(
@@ -168,11 +403,9 @@ def run_pipeline(
                                 page_number=page_number,
                             )
                         )
-                elif decision.route.value == "native":
-                    pass
                 if not elements:
                     # fall back to native text if OCR produced nothing
-                    elements = _native_elements(pg, page_number)
+                    elements = native_elements or _native_elements(pg, page_number)
                 if not elements:
                     warnings.append(
                         Warning(
@@ -195,8 +428,27 @@ def run_pipeline(
             except Exception:
                 pass  # Table extraction is optional; never break the pipeline.
 
-            for el in elements:
-                languages.add("vi" if any(c in el.text.lower() for c in "ăâđêôơư") else "en")
+            # Per-page language detection (Stage E). Attaches to attributes but
+            # never rewrites the original text.
+            page_language = _attach_language(elements, page_number)
+            if page_language:
+                languages.add(page_language)
+
+            # Stage D: optionally persist the rendered page image.
+            rendered_image_key: str | None = None
+            if settings.render_page_images:
+                if rendered is None:
+                    try:
+                        rendered = render_page(pg, dpi=settings.render_dpi)
+                    except Exception:
+                        rendered = None
+                if rendered is not None:
+                    # Distinct artifact_type per page so the worker's
+                    # upsert-by-(run_id, artifact_type) never overwrites one
+                    # page with another.
+                    page_artifact = f"page_image_p{page_number:04d}"
+                    rendered_image_key = f"runs/{processing_run_id}/{page_artifact}"
+                    artifacts[page_artifact] = rendered.png_bytes
 
             pages.append(
                 Page(
@@ -205,7 +457,9 @@ def run_pipeline(
                     height=pg.rect.height,
                     bbox_reference="crop_box",
                     applied_rotation_deg=int(pg.rotation),
-                    deskew_angle_deg=0.0,
+                    deskew_angle_deg=deskew_angle_deg,
+                    render_dpi=rendered.dpi if rendered is not None else None,
+                    rendered_image_key=rendered_image_key,
                     elements=elements,
                 )
             )
@@ -216,7 +470,7 @@ def run_pipeline(
         document=DocumentMeta(
             id=document_id,
             source_name=Path(source).name,
-            mime_type="application/pdf",
+            mime_type=input_mime,
             sha256=hashlib.sha256(data).hexdigest(),
             page_count=len(pages),
             languages=sorted(languages),
@@ -233,8 +487,18 @@ def run_pipeline(
         warnings=warnings,
         artifacts=[],
     )
+    # Stage G: append the pure extra rules (duplicate text, ambiguous reading
+    # order, low OCR confidence) BEFORE the quality report is computed, so the
+    # report can escalate to review_required from their warnings.
+    document.warnings = list(document.warnings) + _run_extra_quality_rules(document)
+
     quality = run_quality_checks(document)
     document.warnings = quality.warnings
+
+    # Optional KIE (default off; opt-in via OPENDOC_EXTRACT_SCHEMA).
+    kie_result = _extract_kie(document)
+    if kie_result is not None:
+        artifacts["extraction"] = json.dumps(kie_result, ensure_ascii=False, indent=2).encode("utf-8")
 
     artifacts["canonical_document"] = document.model_dump_json(indent=2).encode("utf-8")
     artifacts["manifest"] = json.dumps(

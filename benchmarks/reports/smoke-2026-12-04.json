@@ -1,0 +1,100 @@
+{
+  "type": "smoke-benchmark",
+  "description": "Minimal validation that the benchmark infrastructure works. Uses NativePdfEngine on sample dataset. CER/WER are not meaningful here (engine text = reference).",
+  "date": "2026-12-04",
+  "manifest": "datasets/samples/manifest.json",
+  "engine": "native-pdf",
+  "engine_version": "0.1.0",
+  "timestamp": "2026-12-04T11:59:36.291936+00:00",
+  "samples": [
+    {
+      "id": "synthetic-invoice-001",
+      "path": "invoice_001.pdf",
+      "pages": 1,
+      "elements": 11,
+      "duration_ms": 17.79,
+      "status": "ok"
+    },
+    {
+      "id": "synthetic-invoice-002",
+      "path": "invoice_002.pdf",
+      "pages": 1,
+      "elements": 12,
+      "duration_ms": 8.89,
+      "status": "ok"
+    },
+    {
+      "id": "synthetic-invoice-003",
+      "path": "invoice_003.pdf",
+      "pages": 1,
+      "elements": 12,
+      "duration_ms": 8.55,
+      "status": "ok"
+    },
+    {
+      "id": "synthetic-invoice-004",
+      "path": "invoice_004.pdf",
+      "pages": 1,
+      "elements": 12,
+      "duration_ms": 11.45,
+      "status": "ok"
+    },
+    {
+      "id": "synthetic-invoice-005",
+      "path": "invoice_005.pdf",
+      "pages": 1,
+      "elements": 12,
+      "duration_ms": 14.41,
+      "status": "ok"
+    },
+    {
+      "id": "synthetic-report-001",
+      "path": "report_001.pdf",
+      "pages": 1,
+      "elements": 6,
+      "duration_ms": 17.26,
+      "status": "ok"
+    },
+    {
+      "id": "synthetic-report-002",
+      "path": "report_002.pdf",
+      "pages": 1,
+      "elements": 7,
+      "duration_ms": 14.75,
+      "status": "ok"
+    },
+    {
+      "id": "synthetic-report-003",
+      "path": "report_003.pdf",
+      "pages": 1,
+      "elements": 7,
+      "duration_ms": 7.71,
+      "status": "ok"
+    },
+    {
+      "id": "synthetic-report-004",
+      "path": "report_004.pdf",
+      "pages": 1,
+      "elements": 7,
+      "duration_ms": 7.45,
+      "status": "ok"
+    },
+    {
+      "id": "synthetic-receipt-001",
+      "path": "receipt_001.pdf",
+      "pages": 1,
+      "elements": 7,
+      "duration_ms": 7.34,
+      "status": "ok"
+    }
+  ],
+  "aggregate": {
+    "total_samples": 10,
+    "successful_samples": 10,
+    "failed_samples": 0,
+    "total_elements": 93,
+    "mean_elements_per_sample": 9.3,
+    "total_duration_ms": 115.6,
+    "mean_duration_ms": 11.56
+  }
+}

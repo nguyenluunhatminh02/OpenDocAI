@@ -31,6 +31,12 @@ from opendoc_ai.db.repository import (
 from opendoc_ai.ingestion.validate import ValidationError, validate_upload
 from opendoc_ai.storage.local import LocalObjectStore
 
+try:
+    from opendoc_ai.api.sse import router as sse_router
+    _SSE_ROUTER = sse_router
+except Exception:
+    _SSE_ROUTER = None
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -41,6 +47,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="OpenDoc AI", version="0.1.0", lifespan=lifespan)
+if _SSE_ROUTER is not None:
+    app.include_router(_SSE_ROUTER)
 
 
 def _store() -> LocalObjectStore:
@@ -183,6 +191,78 @@ def get_document_detail(
             "status": doc.status,
             "runs": [{"processing_run_id": r.id, "status": r.status} for r in runs],
         }
+
+
+@app.delete("/api/v1/documents/{document_id}", status_code=200)
+def delete_document(
+    document_id: str,
+    workspace: str = Header(default="default", alias="X-Workspace"),
+):
+    from datetime import datetime, timezone
+    with get_session() as session:
+        ws = ensure_workspace(session, workspace)
+        doc = get_document(session, document_id, ws.id)
+        if doc is None:
+            raise HTTPException(status_code=404, detail="document_not_found")
+        doc.deleted_at = datetime.now(timezone.utc)
+        doc.status = "deleted"
+        session.flush()
+        return {
+            "document_id": doc.id,
+            "status": "deleted",
+            "deleted_at": doc.deleted_at.isoformat(),
+        }
+
+
+@app.get("/api/v1/documents/{document_id}/runs")
+def list_document_runs(
+    document_id: str,
+    workspace: str = Header(default="default", alias="X-Workspace"),
+):
+    with get_session() as session:
+        ws = ensure_workspace(session, workspace)
+        doc = get_document(session, document_id, ws.id)
+        if doc is None:
+            raise HTTPException(status_code=404, detail="document_not_found")
+        runs = list_runs(session, doc.id, ws.id)
+        return {
+            "document_id": doc.id,
+            "items": [
+                {
+                    "processing_run_id": r.id,
+                    "status": r.status,
+                    "stage": r.stage,
+                    "created_at": r.created_at.isoformat(),
+                }
+                for r in runs
+            ],
+        }
+
+
+@app.get("/api/v1/runs/{run_id}/pages/{page_number}")
+def run_page(
+    run_id: str,
+    page_number: int,
+    workspace: str = Header(default="default", alias="X-Workspace"),
+):
+    with get_session() as session:
+        ws = ensure_workspace(session, workspace)
+        run = get_run(session, run_id, ws.id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="run_not_found")
+        if run.status not in ("succeeded", "review_required"):
+            raise HTTPException(status_code=409, detail=f"result_not_ready:{run.status}")
+        arts = {a.artifact_type: a.object_key for a in artifacts_for_run(session, run_id)}
+        canonical_key = arts.get("canonical_document")
+        if not canonical_key:
+            raise HTTPException(status_code=409, detail="result_not_ready")
+    raw = _store().get(canonical_key)
+    doc = json.loads(raw)
+    pages = doc.get("pages", [])
+    for p in pages:
+        if p.get("page_number") == page_number:
+            return {"page": p}
+    raise HTTPException(status_code=404, detail="page_not_found")
 
 
 @app.post("/api/v1/documents/{document_id}/process", status_code=202)

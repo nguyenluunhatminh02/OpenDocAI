@@ -8,8 +8,14 @@ from opendoc_ai.engines.ocr.base import OcrEngine
 def _candidates() -> list[OcrEngine]:
     from opendoc_ai.engines.ocr.paddle import PaddleOcrEngine
     from opendoc_ai.engines.ocr.tesseract import TesseractOcrEngine
+    from opendoc_ai.engines.ocr.rapid import RapidOcrEngine
+    from opendoc_ai.engines.ocr.easyocr import EasyOcrEngine
 
-    return [PaddleOcrEngine(), TesseractOcrEngine()]
+    # Order matters: prefer engines with better Vietnamese diacritic support
+    # when available. PaddleOCR (when installed with vi model) and EasyOCR
+    # both handle Vietnamese well; RapidOCR is the CPU-only fallback with
+    # weaker diacritic coverage; Tesseract is the classic baseline.
+    return [PaddleOcrEngine(), EasyOcrEngine(), TesseractOcrEngine(), RapidOcrEngine()]
 
 
 def available_ocr_engine(preferred: str | None = None) -> OcrEngine | None:
