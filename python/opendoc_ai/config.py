@@ -1,0 +1,60 @@
+"""Runtime configuration.
+
+All values are overridable via environment variables with the OPENDOC_ prefix,
+e.g. OPENDOC_MAX_UPLOAD_BYTES, OPENDOC_DATABASE_URL, OPENDOC_DATA_DIR.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="OPENDOC_", env_file=".env", extra="ignore")
+
+    # Storage
+    data_dir: Path = Path("data")
+    # S3-compatible is optional; when unset, LocalObjectStore is used.
+    s3_endpoint: str | None = None
+    s3_bucket: str | None = None
+    s3_access_key: str | None = None
+    s3_secret_key: str | None = None
+
+    # Database (SQLite by default for zero-config local runs)
+    database_url: str = "sqlite:///./data/opendoc.db"
+
+    # Upload limits (Master Plan §10.2 Stage A / §17.2)
+    max_upload_bytes: int = 50 * 1024 * 1024
+    max_pages: int = 300
+    allowed_mime_types: tuple[str, ...] = (
+        "application/pdf",
+        "image/png",
+        "image/jpeg",
+    )
+    allowed_extensions: tuple[str, ...] = (".pdf", ".png", ".jpg", ".jpeg")
+
+    # Pipeline
+    default_pipeline_profile: str = "balanced-v1"
+    render_dpi: int = 200
+    enable_ocr: bool = True
+    ocr_language: str = "vie+eng"
+
+    # Worker
+    worker_enabled: bool = True
+    worker_poll_interval_seconds: float = 0.5
+    worker_max_attempts: int = 3
+
+    # Optional external provider (opt-in only)
+    llm_provider: str | None = None
+    llm_api_key: str | None = None
+
+
+@lru_cache
+def get_settings() -> Settings:
+    settings = Settings()
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    return settings

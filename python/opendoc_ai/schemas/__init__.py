@@ -1,0 +1,33 @@
+from opendoc_ai.schemas.document import (
+    Artifact,
+    BBox,
+    CanonicalDocument,
+    Confidence,
+    CoordinateSpace,
+    DocumentMeta,
+    Element,
+    ElementType,
+    Origin,
+    Page,
+    Processing,
+    Provenance,
+    TableCell,
+    Warning,
+)
+
+__all__ = [
+    "Artifact",
+    "BBox",
+    "CanonicalDocument",
+    "Confidence",
+    "CoordinateSpace",
+    "DocumentMeta",
+    "Element",
+    "ElementType",
+    "Origin",
+    "Page",
+    "Processing",
+    "Provenance",
+    "TableCell",
+    "Warning",
+]
