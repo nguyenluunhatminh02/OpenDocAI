@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -58,6 +59,23 @@ try:
 except Exception:
     _AUDIT_MIDDLEWARE = None
 
+try:
+    from opendoc_ai.api.metrics import MetricsMiddleware, router as metrics_router
+    _METRICS_MIDDLEWARE = MetricsMiddleware
+    _METRICS_ROUTER = metrics_router
+except Exception:
+    _METRICS_MIDDLEWARE = None
+    _METRICS_ROUTER = None
+
+try:
+    from opendoc_ai.observability.tracing import start_span
+except Exception:  # pragma: no cover - tracing module always imports
+    from contextlib import contextmanager
+
+    @contextmanager
+    def start_span(name: str, **attributes):  # type: ignore[no-redef]
+        yield None
+
 _IDEMPOTENCY_CACHE: dict[str, dict] = {}
 
 
@@ -73,6 +91,12 @@ app = FastAPI(title="OpenDoc AI", version="0.1.0", lifespan=lifespan)
 
 if _SSE_ROUTER is not None:
     app.include_router(_SSE_ROUTER)
+
+if _METRICS_ROUTER is not None:
+    app.include_router(_METRICS_ROUTER)
+
+if _METRICS_MIDDLEWARE is not None:
+    app.add_middleware(_METRICS_MIDDLEWARE)
 
 if _AUTH_MIDDLEWARE is not None and os.environ.get("OPENDOC_API_KEY", "").strip():
     app.add_middleware(_AUTH_MIDDLEWARE)
@@ -266,6 +290,182 @@ async def upload_document(
     if idempotency_key:
         _IDEMPOTENCY_CACHE[idempotency_key] = result
     return result
+
+
+# ---------------------------------------------------------------------------
+# §13.2 two-step upload: create session -> PUT bytes -> complete-upload.
+#
+# The one-shot POST /documents above remains for simple clients. This path
+# separates "reserve a quarantine key" from "send the bytes" from "validate and
+# enqueue", which is what a real presigned-POST flow needs (the bytes never
+# pass through the API process in production). Sessions are kept in-process
+# for the MVP; a production deployment would store them in the DB.
+# ---------------------------------------------------------------------------
+
+_UPLOAD_SESSIONS: dict[str, dict] = {}
+_UPLOAD_SESSION_TTL_SECONDS = 900.0
+
+
+def _prune_upload_sessions() -> None:
+    now = time.time()
+    for key in [k for k, v in _UPLOAD_SESSIONS.items() if v["expires_at"] <= now]:
+        _UPLOAD_SESSIONS.pop(key, None)
+
+
+@app.post("/api/v1/documents/upload-session", status_code=201)
+async def create_upload_session(
+    request: Request,
+    workspace: str = Header(default="default", alias="X-Workspace"),
+):
+    body = await request.json()
+    filename = str(body.get("filename") or "upload")
+    content_type = body.get("content_type")
+    settings = get_settings()
+
+    _prune_upload_sessions()
+    upload_id = f"upl_{uuid.uuid4().hex[:16]}"
+    from opendoc_ai.storage.quarantine import generate_internal_key
+
+    quarantine_key = generate_internal_key(workspace, upload_id, filename)
+    expires_at = time.time() + _UPLOAD_SESSION_TTL_SECONDS
+    _UPLOAD_SESSIONS[upload_id] = {
+        "workspace": workspace,
+        "filename": filename,
+        "content_type": content_type,
+        "quarantine_key": quarantine_key,
+        "expires_at": expires_at,
+        "size_bytes": None,
+        "sha256": None,
+    }
+    return {
+        "upload_id": upload_id,
+        "upload_url": f"/api/v1/uploads/{upload_id}",
+        "quarantine_key": quarantine_key,
+        "expires_at": datetime.fromtimestamp(expires_at, timezone.utc).isoformat(),
+        "max_bytes": settings.max_upload_bytes,
+    }
+
+
+@app.put("/api/v1/uploads/{upload_id}", status_code=200)
+async def put_upload_bytes(
+    upload_id: str,
+    request: Request,
+    workspace: str = Header(default="default", alias="X-Workspace"),
+):
+    _prune_upload_sessions()
+    session_info = _UPLOAD_SESSIONS.get(upload_id)
+    if session_info is None or session_info["workspace"] != workspace:
+        raise HTTPException(status_code=404, detail="upload_session_not_found")
+
+    settings = get_settings()
+    data = await request.body()
+    if len(data) > settings.max_upload_bytes:
+        return _error(413, "FILE_TOO_LARGE", "File exceeds the upload limit.", _request_id(request))
+
+    import hashlib
+
+    _store().put(
+        session_info["quarantine_key"],
+        data,
+        content_type=session_info["content_type"] or "application/octet-stream",
+    )
+    session_info["size_bytes"] = len(data)
+    session_info["sha256"] = hashlib.sha256(data).hexdigest()
+    return {
+        "upload_id": upload_id,
+        "size_bytes": len(data),
+        "sha256": session_info["sha256"],
+        "status": "uploaded",
+    }
+
+
+@app.post("/api/v1/uploads/{upload_id}/complete", status_code=202)
+def complete_upload(
+    upload_id: str,
+    request: Request,
+    workspace: str = Header(default="default", alias="X-Workspace"),
+):
+    settings = get_settings()
+    _prune_upload_sessions()
+    session_info = _UPLOAD_SESSIONS.get(upload_id)
+    if session_info is None or session_info["workspace"] != workspace:
+        raise HTTPException(status_code=404, detail="upload_session_not_found")
+    if session_info["size_bytes"] is None:
+        raise HTTPException(status_code=409, detail="upload_bytes_missing")
+
+    from opendoc_ai.storage.quarantine import QuarantineError, promote_from_quarantine
+
+    doc_id = f"doc_{uuid.uuid4().hex[:16]}"
+    dv_id = f"dv_{uuid.uuid4().hex[:16]}"
+    run_id = f"run_{uuid.uuid4().hex[:16]}"
+
+    try:
+        promoted = promote_from_quarantine(
+            _store(),
+            session_info["quarantine_key"],
+            workspace_id=workspace,
+            document_id=doc_id,
+            document_version_id=dv_id,
+            filename=session_info["filename"],
+            declared_mime=session_info["content_type"],
+            max_bytes=settings.max_upload_bytes,
+            max_pages=settings.max_pages,
+        )
+    except ValidationError as exc:
+        status = {
+            "FILE_TOO_LARGE": 413,
+            "UNSUPPORTED_FORMAT": 415,
+            "PASSWORD_PROTECTED": 422,
+            "PAGE_LIMIT_EXCEEDED": 422,
+            "DECOMPRESSION_BOMB": 413,
+        }.get(exc.code, 422)
+        return _error(status, exc.code, exc.message, _request_id(request))
+    except QuarantineError as exc:
+        return _error(422, exc.code, exc.message, _request_id(request))
+
+    with get_session() as session:
+        ws = ensure_workspace(session, workspace)
+        session.add(
+            Document(
+                id=doc_id,
+                workspace_id=ws.id,
+                display_name=session_info["filename"],
+                mime_type=promoted.mime_type,
+                file_size_bytes=promoted.size_bytes,
+                sha256=promoted.sha256,
+                status="processing",
+            )
+        )
+        session.add(
+            DocumentVersion(
+                id=dv_id,
+                document_id=doc_id,
+                version_number=1,
+                source_object_key=promoted.validated_key,
+                sha256=promoted.sha256,
+                page_count=promoted.page_count,
+            )
+        )
+        session.add(
+            ProcessingRun(
+                id=run_id,
+                document_version_id=dv_id,
+                workspace_id=ws.id,
+                pipeline_profile=settings.default_pipeline_profile,
+                engine_name="pipeline",
+                engine_version="0.1.0",
+                status="queued",
+                total_pages=promoted.page_count,
+            )
+        )
+
+    _UPLOAD_SESSIONS.pop(upload_id, None)
+    return {
+        "processing_run_id": run_id,
+        "document_id": doc_id,
+        "status": "queued",
+        "status_url": f"/api/v1/runs/{run_id}",
+    }
 
 
 @app.get("/api/v1/documents")
