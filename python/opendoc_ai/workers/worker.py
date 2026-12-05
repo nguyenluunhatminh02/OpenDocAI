@@ -393,7 +393,8 @@ def run_forever() -> None:
     with get_session() as session:
         ensure_workspace(session)
         requeue_stale(session)
-    store = LocalObjectStore(settings.data_dir / "objects")
+    from opendoc_ai.storage.factory import get_store
+    store = get_store()
     log_event(
         _logger,
         "worker.started",
