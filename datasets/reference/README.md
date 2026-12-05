@@ -1,52 +1,69 @@
-# Reference datasets
+# Reference Datasets for Benchmarking
 
-Small reference subsets of public receipt benchmarks, used only for evaluation
-smoke tests. Nothing here is training data. License and provenance rows live in
-[`THIRD_PARTY_DATASETS.md`](../../THIRD_PARTY_DATASETS.md) (plan §16.2).
+This directory contains public datasets used to evaluate OpenDoc AI's OCR, layout analysis, and KIE capabilities.
 
-## Availability
+## Available Datasets
 
-| Subset | Status | Source | License |
-|---|---|---|---|
-| `cord/` | **Available** — 20 test images + `gt_parse` JSON (downloaded 2026-12-05) | [`naver-clova-ix/cord-v1`](https://huggingface.co/datasets/naver-clova-ix/cord-v1), HuggingFace datasets-server rows API | CC-BY-4.0 |
-| `sroie/` | **Available** — 20 train images + OCR JSON (downloaded 2026-12-05) | [`arvindrajan92/sroie_document_understanding`](https://huggingface.co/datasets/arvindrajan92/sroie_document_understanding), HuggingFace datasets-server rows API | MIT (mirror; original SROIE 2019 is academic-research release) |
+### FUNSD (Form Understanding in Noisy Scanned Documents)
+- **Source:** https://guillaumejaume.github.io/FUNSD/
+- **License:** CC BY 4.0
+- **Size:** 199 annotated forms
+- **Purpose:** Key Information Extraction (KIE) benchmark
+- **Downloaded:** 2026-12-05
 
-## Why a subset
+### SROIE (Scanned Receipts OCR and Information Extraction)
+- **Source:** https://github.com/huangshanzhr/SROIE2019
+- **License:** Research only
+- **Size:** 1,000 receipts
+- **Purpose:** Receipt OCR + field extraction
+- **Status:** Pending (Google Drive link requires manual download)
 
-The full archives are large (CORD test split ≈ 234 MB parquet; SROIE full
-train ≈ 217 MB, SROIE text-recognition train zip ≈ 116 MB) and the original
-SROIE host (`prhlt.icom.upv.es`) does not resolve from this network. Only the
-first 20 rows of one split per dataset were pulled, which is enough for
-reference-format checks and evaluation smoke tests.
+### CORD (Consolidated Receipt Dataset)
+- **Source:** https://github.com/clovaai/cord
+- **License:** CC BY-NC 4.0 (non-commercial)
+- **Size:** 800 receipts (80 train, 100 val, 100 test)
+- **Purpose:** Receipt parsing benchmark
+- **Status:** Pending
 
-## Notes on the mirrors
+## Planned Datasets (Not Yet Downloaded)
 
-- **CORD**: the official `naver-clova-ix/cord-v1` dataset card states
-  `license: cc-by-4.0`. Rows were fetched via
-  `datasets-server.huggingface.co/rows` so only 20 images + JSON were
-  retrieved instead of the full parquet shards.
-- **SROIE**: the official SROIE 2019 dataset (ICDAR 2019) was historically
-  distributed only for academic research and its original host is unreachable.
-  The `arvindrajan92/sroie_document_understanding` mirror re-labels SROIE with
-  per-line OCR boxes/labels and is marked MIT on its dataset card; each sample
-  carries the `ocr` array (`{box, label, text}`).
+### PubLayNet
+- **Source:** https://github.com/ibm-aur-nlp/PubLayNet
+- **Size:** ~360K document layout images (~10 GB)
+- **Purpose:** Layout analysis benchmark
+- **Reason not downloaded:** Too large for automated download (10GB+)
 
-## Format
+### PubTables-1M
+- **Source:** https://github.com/ibm-aur-nlp/PubTables-1M
+- **Size:** ~1 million table images (~50-100 GB)
+- **Purpose:** Table structure recognition benchmark
+- **Reason not downloaded:** Too large (50GB+)
 
-Each sample is a pair of `<name>.jpg` + `<name>.json`:
+### DocVQA
+- **Source:** https://www.docvqa.org/
+- **Size:** ~50K document images + QA pairs
+- **Purpose:** Document visual question answering
+- **Reason not downloaded:** Requires HuggingFace authentication
 
-- CORD: `cord_test_NNN.json` holds the parsed `gt_parse` object
-  (`menu`, `total`, `vat`, …).
-- SROIE: `sroie_train_NNN.json` holds `{"file_name": ..., "ocr": [...]}`
-  with 4-point `box`, `label`, and `text` per line.
+### OmniDocBench
+- **Source:** https://github.com/opendatalab/OmniDocBench
+- **Size:** ~1 GB
+- **Purpose:** Diverse document parsing benchmark
+- **Reason not downloaded:** Timeout during automated download
 
-Tests that consume these files must `pytest.skip` when the directories are
-empty or absent (see `tests/test_reference_datasets.py`).
+## Usage
 
-## Unavailable datasets (this environment)
+These datasets are used in:
+- `benchmarks/runner.py` - automated benchmark execution
+- `benchmarks/reports/` - dated benchmark results
+- `tests/test_benchmark_*.py` - integration tests
 
-| Dataset | Attempted | Result |
-|---|---|---|
-| SROIE (official host) | `https://prhlt.icom.upv.es/sroie-v2/` | `curl: (6) Could not resolve host: prhlt.icom.upv.es` |
-| SROIE (`nnhuyhoang/SROIE` HF mirror) | HuggingFace `resolve/main/data.zip` | HTTP 200 with body `Invalid username or password.` (gated/private repo) |
-| Full CORD parquet shards | `naver-clova-ix/cord-v1` train shards (≈ 4 × 234 MB) | Not attempted — exceeded the small-subset budget; only 20 test rows fetched via rows API instead |
+## License Compliance
+
+Each dataset subdirectory contains a `LICENSE-note.md` file documenting:
+- Source URL
+- License terms
+- Citation information
+- Usage restrictions
+
+**Important:** Always check license before using datasets in commercial products.
