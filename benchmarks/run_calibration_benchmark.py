@@ -99,7 +99,8 @@ def main():
                 ),
             }
         )
-        print(f"  {sample['id']}: CER={cer:.3f}, conf={per_sample[-1]['mean_confidence']:.3f if per_sample[-1]['mean_confidence'] else 'N/A'}, {duration:.2f}s")
+        conf_str = f"{per_sample[-1]['mean_confidence']:.3f}" if per_sample[-1]['mean_confidence'] else "N/A"
+        print(f"  {sample['id']}: CER={cer:.3f}, conf={conf_str}, {duration:.2f}s")
 
     if not confidences:
         print("ERROR: no confidence scores collected.")

@@ -24,7 +24,7 @@ def local_store(tmp_path):
 def test_put_encrypts_and_get_decrypts(local_store):
     key = _make_key()
     enc = EncryptedObjectStore(local_store, key)
-    payload = b"secret document content with diacritics: Tiếng Việt"
+    payload = b"secret document content with diacritics: Tieng Viet"
 
     enc.put("runs/run_1/canonical_document", payload)
 

@@ -79,7 +79,7 @@ services:
       start_period: 15s
 
   # Same image as api, but runs the background queue worker instead of uvicorn.
-  # Hardened: read-only rootfs, tmpfs for scratch, resource limits, no-new-privileges (§17.3).
+  # Hardened: read-only rootfs, tmpfs for scratch, resource limits, no-new-privileges, seccomp (§17.3).
   worker:
     <<: *app-common
     command: ["python", "-m", "opendoc_ai.workers.worker"]
@@ -91,6 +91,7 @@ services:
     pids_limit: 256
     security_opt:
       - no-new-privileges:true
+      - seccomp:./infra/docker/seccomp-opendoc.json
     depends_on:
       api:
         condition: service_started
