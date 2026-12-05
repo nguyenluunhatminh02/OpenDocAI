@@ -27,21 +27,17 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: |
+            requirements.lock
+            pyproject.toml
 
-      - name: Install project dependencies
+      - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
+          if [ -f requirements.lock ]; then
+            pip install -r requirements.lock
+          fi
           pip install -e '.[dev]'
-          pip install \
-            fastapi \
-            uvicorn \
-            python-multipart \
-            sqlalchemy \
-            pydantic-settings \
-            httpx \
-            pyyaml \
-            jinja2
 
       - name: Install pip-licenses
         run: python -m pip install pip-licenses

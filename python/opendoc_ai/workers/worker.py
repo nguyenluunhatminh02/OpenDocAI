@@ -96,6 +96,7 @@ def _pipeline_child(
     document_id: str,
     processing_run_id: str,
     settings: Settings,
+    pipeline_profile: str | None = None,
 ):
     """Module-level, picklable entry point executed inside the sandbox child."""
     return _run_pipeline(
@@ -103,6 +104,7 @@ def _pipeline_child(
         document_id=document_id,
         processing_run_id=processing_run_id,
         settings=settings,
+        pipeline_profile=pipeline_profile,
     )
 
 
@@ -125,6 +127,35 @@ def requeue_stale(session, *, older_than_seconds: int = 600) -> int:
     return count
 
 
+def _apply_run_overrides(settings: Settings, config_json: str | None) -> Settings:
+    """Build a per-run Settings with FR-008 overrides from ``config_json``.
+
+    Only whitelisted pipeline knobs are applied (pipeline_profile is passed
+    separately to ``run_pipeline``). Malformed or unknown keys are ignored so
+    a bad payload can never take the worker down.
+    """
+    if not config_json:
+        return settings
+    try:
+        config = json.loads(config_json)
+    except (TypeError, ValueError):
+        return settings
+    if not isinstance(config, dict) or not config:
+        return settings
+    update: dict[str, object] = {}
+    if isinstance(config.get("enable_ocr"), bool):
+        update["enable_ocr"] = config["enable_ocr"]
+    if isinstance(config.get("render_dpi"), int) and not isinstance(config.get("render_dpi"), bool):
+        dpi = config["render_dpi"]
+        if 72 <= dpi <= 600:
+            update["render_dpi"] = dpi
+    if isinstance(config.get("render_page_images"), bool):
+        update["render_page_images"] = config["render_page_images"]
+    if not update:
+        return settings
+    return settings.model_copy(update=update)
+
+
 def process_one(store: LocalObjectStore) -> bool:
     settings = get_settings()
     metrics = get_worker_metrics()
@@ -134,6 +165,8 @@ def process_one(store: LocalObjectStore) -> bool:
             return False
         run_id = run.id
         version_id = run.document_version_id
+        run_config_json = run.config_json
+        pipeline_profile = run.pipeline_profile
 
         version = session.get(DocumentVersion, version_id)
         if version is None:
@@ -146,6 +179,21 @@ def process_one(store: LocalObjectStore) -> bool:
         source_key = version.source_object_key
         document_id = version.document_id
         sha256 = version.sha256
+
+    # FR-008: apply per-run config overrides (enable_ocr / render_dpi /
+    # render_page_images) for this claimed run only. When config_json carries
+    # a pipeline_profile it wins over the column (it is the full override set
+    # persisted by /process).
+    run_settings = _apply_run_overrides(settings, run_config_json)
+    if run_config_json:
+        try:
+            _cfg = json.loads(run_config_json)
+            if isinstance(_cfg, dict) and isinstance(_cfg.get("pipeline_profile"), str):
+                _profile = _cfg["pipeline_profile"].strip()
+                if _profile:
+                    pipeline_profile = _profile
+        except (TypeError, ValueError):
+            pass
 
     metrics.record_job_started()
     log_event(
@@ -175,7 +223,8 @@ def process_one(store: LocalObjectStore) -> bool:
                     local,
                     document_id=document_id,
                     processing_run_id=run_id,
-                    settings=settings,
+                    settings=run_settings,
+                    pipeline_profile=pipeline_profile,
                 )
                 ok, payload = True, result
             else:
@@ -184,7 +233,8 @@ def process_one(store: LocalObjectStore) -> bool:
                     str(local),
                     document_id=document_id,
                     processing_run_id=run_id,
-                    settings=settings,
+                    settings=run_settings,
+                    pipeline_profile=pipeline_profile,
                     tmpdir=tmpdir,
                     **_sandbox_limits(),
                 )
@@ -286,6 +336,56 @@ def process_one(store: LocalObjectStore) -> bool:
             return True
 
 
+def _try_rabbitmq_queue(settings: Settings):
+    """Return a live RabbitMqQueue when configured+available, else None.
+
+    Prefers ``queue/rabbitmq.py`` when ``OPENDOC_RABBITMQ_URL`` is set and
+    pika is importable; any failure logs and returns None so the caller falls
+    back to the DB claim path (which must keep working).
+    """
+    if not settings.rabbitmq_url:
+        return None
+    try:
+        from opendoc_ai.queue.rabbitmq import RabbitMqQueue, available
+    except Exception as exc:
+        log_event(
+            _logger,
+            "worker.rabbitmq_unavailable",
+            _level=logging.WARNING,
+            error_code="QUEUE_UNAVAILABLE",
+            error=str(exc)[:200],
+        )
+        return None
+    if not available():
+        log_event(
+            _logger,
+            "worker.rabbitmq_unavailable",
+            _level=logging.WARNING,
+            error_code="QUEUE_UNAVAILABLE",
+            reason="pika missing or OPENDOC_RABBITMQ_URL unset",
+        )
+        return None
+    try:
+        queue = RabbitMqQueue(url=settings.rabbitmq_url)
+        # Probe the connection once so we can fall back before entering the loop.
+        queue._ensure_channel()
+        log_event(
+            _logger,
+            "worker.rabbitmq_preferred",
+            queue=settings.rabbitmq_queue,
+        )
+        return queue
+    except Exception as exc:
+        log_event(
+            _logger,
+            "worker.rabbitmq_fallback_db",
+            _level=logging.WARNING,
+            error_code="QUEUE_CONNECT_FAILED",
+            error=str(exc)[:200],
+        )
+        return None
+
+
 def run_forever() -> None:
     settings = get_settings()
     configure_logging()
@@ -299,8 +399,52 @@ def run_forever() -> None:
         "worker.started",
         poll_interval_seconds=settings.worker_poll_interval_seconds,
     )
+
+    # Prefer RabbitMQ consume when OPENDOC_RABBITMQ_URL is set (ADR-006);
+    # on any mid-loop failure, close the queue and fall back to DB polling.
+    mq = _try_rabbitmq_queue(settings)
+    if mq is None and settings.rabbitmq_url:
+        log_event(
+            _logger,
+            "worker.rabbitmq_fallback_db",
+            _level=logging.WARNING,
+            error_code="QUEUE_FALLBACK",
+            reason="using DB claim path",
+        )
+
     while True:
-        worked = process_one(store)
+        worked = False
+        if mq is not None:
+            try:
+                from opendoc_ai.workers.queue_consumer import handle_payload
+
+                queue_name = settings.rabbitmq_queue
+
+                def _handler(payload: dict) -> None:
+                    handle_payload(store, payload)
+
+                # Non-blocking-ish drain: only consume when messages are waiting
+                # so the DB claim path stays responsive for API-enqueued runs.
+                depth = mq.depth(queue_name)
+                if depth:
+                    mq.consume(queue_name, _handler, max_messages=int(depth))
+                    worked = True
+            except Exception as exc:
+                log_event(
+                    _logger,
+                    "worker.rabbitmq_fallback_db",
+                    _level=logging.WARNING,
+                    error_code="QUEUE_CONSUME_FAILED",
+                    error=str(exc)[:200],
+                )
+                try:
+                    mq.close()
+                except Exception:
+                    pass
+                mq = None
+
+        if not worked:
+            worked = process_one(store)
         if not worked:
             time.sleep(settings.worker_poll_interval_seconds)
 

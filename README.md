@@ -22,6 +22,8 @@ worker + Next.js review UI + Docker Compose.
 |---|---|---|
 | Upload validation | **Works** | Magic-byte check, size/page limits, SHA-256, decompression-bomb guard, password-protected PDFs rejected. |
 | Quarantine → validated | **Works** | Uploads land under `quarantine/{ws}/{upload_id}/`, are validated, then promoted to `validated/...`; invalid files are deleted. §13.2 server-side half. |
+| Two-step upload | **Works** | `POST /documents/upload-session` → `PUT /uploads/{id}` → `POST /uploads/{id}/complete` (in-process sessions, 15-min TTL). |
+| Presigned upload | **Opt-in** | `OPENDOC_PRESIGN_ENABLED=true` adds `presign_upload()` output to the session response (local = API-relative URL; S3 = real signed PUT). Off by default. |
 | Native PDF extraction | **Works** | PyMuPDF text layer → canonical elements with rotation-corrected bboxes. |
 | Per-page routing | **Works** | Native vs OCR/hybrid; detects invisible pre-baked OCR layers (Tr 3 / OCR fonts). |
 | OCR | **Works (measured)** | PaddleOCR (default, Vietnamese) / EasyOCR / Tesseract / RapidOCR, all import-guarded. Benchmark on 10 synthetic vi docs: PaddleOCR CER 7.8%, WER 33.4%; EasyOCR CER 14.7%, WER 20.3%. |
@@ -32,6 +34,10 @@ worker + Next.js review UI + Docker Compose.
 | Preprocessing | **Wired when OpenCV present** | Deskew + denoise before OCR; `deskew_angle_deg` recorded; first-order inverse documented. |
 | KIE | **Opt-in** | `OPENDOC_EXTRACT_SCHEMA` enables regex extraction artifact; default off. |
 | Quality checks | **Works** | `succeeded` / `review_required` / `failed`; extra rules (duplicate text, reading-order ambiguity, low confidence) wired. |
+| Confidence calibration | **Library** | `eval/calibration.py`: Brier, reliability bins, ECE, Platt scaling (pure Python). Not called from the pipeline yet. |
+| Model registry | **Library** | `eval/registry.py`: JSON registry under `data/model_registry.json` with seeded engines + licenses. Not exposed via API. |
+| Datasets & licenses | **Present** | Synthetic samples + `datasets/scan_samples/` (10 degraded PNGs); `THIRD_PARTY_DATASETS.md` provenance for every `datasets/` dir; CORD/SROIE 20-row reference subsets (CC-BY-4.0 / MIT). |
+| Scan OCR benchmark | **Measured** | `benchmarks/run_scan_benchmark.py` + dated reports under `benchmarks/reports/` (PaddleOCR mean CER 8.26% / WER 36.49% on synthetic scans). |
 | Canonical JSON v1.0 | **Works** | Pydantic v2 contract, provenance, warnings, metrics. |
 | Exports | **Works** | Markdown, JSON, plain text, HTML, table HTML/CSV, RAG chunks. |
 | Async jobs | **Works** | DB queue, at-least-once, `requeue_stale`, dead-letter semantics, poison detection. |
@@ -39,23 +45,31 @@ worker + Next.js review UI + Docker Compose.
 | Storage | **Works** | Local filesystem default; S3-compatible store boto3-guarded. |
 | Database | **Works** | SQLite default; PostgreSQL verified with a live round-trip test (set `OPENDOC_TEST_PG_URL`). |
 | Auth | **Opt-in** | `OPENDOC_API_KEY` mounts `ApiKeyMiddleware` and enforces `X-API-Key`. |
-| Rate limiting / quota | **Opt-in** | `OPENDOC_RATE_LIMIT_ENABLED=true` installs middleware + storage quota. |
+| Rate limiting / quota | **Opt-in** | `OPENDOC_RATE_LIMIT_ENABLED=true` installs middleware + storage quota. Per-workspace helpers: `OPENDOC_RATE_LIMIT_RPM` (sliding 60s window → 429 `RATE_LIMITED`) and `OPENDOC_QUOTA_BYTES_PER_WORKSPACE` (upload path → 507 `STORAGE_QUOTA_EXCEEDED`). Both off by default (`None`). |
+| Idempotency | **Works** | `Idempotency-Key` on upload/reprocess: in-process cache + durable `IdempotencyStore` under `system/idempotency/` (`OPENDOC_IDEMPOTENCY_TTL_SECONDS`, default 24h). |
+| TLS helpers | **Opt-in** | `OPENDOC_TLS_CERTFILE` + `OPENDOC_TLS_KEYFILE` → `api/tls.build_ssl_kwargs()` / `app.ssl_kwargs()` for uvicorn; generate dev certs with `scripts/gen_dev_certs.py`. Plain `opendoc_ai.api.app:app` entrypoint unchanged. |
+| Queue (RabbitMQ) | **Opt-in** | `queue/rabbitmq.py` (pika, import-guarded). When `OPENDOC_RABBITMQ_URL` is set the worker prefers MQ consume and falls back to the DB claim path on any failure. Off by default (DB queue, ADR-002/006). |
+| At-rest encryption | **Opt-in** | `security/encrypt.py` AES-256-GCM when `OPENDOC_ENCRYPTION_KEY` is set; not yet wired into storage put/get. |
+| Secrets | **Works** | `security/secrets.py`: `OPENDOC_SECRET_*` env or Docker `*_FILE` paths; `require_secret` / `redact`. No default secrets. |
 | Audit log | **On by default** | Identifiers only (never content); disable with `OPENDOC_AUDIT_ENABLED=false`. |
 | SSE live status | **Mounted** | `GET /api/v1/runs/{id}/events` streams `text/event-stream` until terminal. |
 | Structured logging | **Wired** | JSON lines, redaction of secret-looking fields, no raw document content. |
-| Worker metrics | **Wired** | Counters + duration percentiles in-process; exposed via API metrics module. |
+| Worker metrics | **Works** | Counters + duration percentiles in-process; `workers/prometheus_export.py` renders Prometheus text (`opendoc_worker_*`, optional queue depth) for `/metrics`. |
 | CLI | **Works** | `opendoc parse / batch / validate / info`. |
 | Docker | **Verified** | `docker build` succeeds; api+worker share `/data`; upload → poll → `succeeded` smoke-tested. |
 | Next.js UI | **Works (scaffold)** | Upload, document list, document detail, run detail with bbox overlay + table review; verified against a live API. |
 | OSS governance | **Present** | Apache-2.0 `LICENSE`, `THIRD_PARTY_NOTICES.md` (PyMuPDF AGPL-3.0 disclosed), CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, issue/PR templates, Dependabot, SBOM + secret-scan CI. |
 | Ops docs | **Present** | RPO/RTO, backup/restore runbooks, restore-drill checklist, storage reconcile — `docs/operations/`. |
 
-**Honest limits.** OCR quality is measured on *synthetic, clean, single-page*
-documents only — real scans (skew, noise, stamps, multi-column) are untested and
-will be worse. The upload flow is server-side quarantine, not the two-step
-presigned-POST + `complete-upload` client protocol. There is no LLM in the
-default path; KIE is regex-based. The queue is the database, not RabbitMQ
-(ADR-002). TLS and encryption at rest are not configured.
+**Honest limits.** OCR quality is measured on synthetic renders (clean + a
+degraded `datasets/scan_samples/` set — synthetic noise/skew/JPEG, not physical
+scanners); multi-column real-world scans will still be worse. Two-step upload
+works, but local “presigned” URLs still route through the API (only S3 issues a
+true signed PUT). There is no LLM in the default path; KIE is regex-based. The
+queue defaults to the database (ADR-002/006); RabbitMQ is opt-in via
+`OPENDOC_RABBITMQ_URL`. TLS, at-rest encryption, quota, and rate limits are
+feature-flagged **off by default**. Model registry and confidence calibration
+modules exist under `eval/` but are not exposed via API yet.
 
 ---
 
@@ -378,29 +392,29 @@ docker-compose.yml   # api + worker + web (+ optional postgres/s3)
 
 ## Known gaps vs Master Plan
 
-Honest snapshot after the 2026-12-04 build pass. "Partial" means code exists
+Honest snapshot after the 2026-12-05 integration pass (feature flags off by default unless noted). "Partial" means code exists
 and is tested but does not fully meet the plan's wording.
 
 | Plan section | Capability | Status | Notes |
 |---|---|---|---|
-| §13.2 | Presigned POST → `complete-upload` two-step client protocol | **Partial** | Two-step flow implemented: `POST /documents/upload-session` → `PUT /uploads/{id}` → `POST /uploads/{id}/complete` (in-process session store, 15-min TTL), plus the one-shot multipart upload. Not a true storage-signed URL — bytes still pass through the API process; a production deployment would issue an S3 presigned POST and persist sessions in the DB. |
-| §13.4 | Idempotency key | **Partial** | `Idempotency-Key` honored for uploads (in-process cache); not durable across restarts. |
+| §13.2 | Presigned POST → `complete-upload` two-step client protocol | **Partial** | Two-step flow works end-to-end. `OPENDOC_PRESIGN_ENABLED=true` attaches `presign_upload()` output (S3 = real signed PUT; local = API-relative URL still via API). Sessions remain in-process (15-min TTL). |
+| §13.4 | Idempotency key | **Works** | `Idempotency-Key` on upload/reprocess backed by durable `IdempotencyStore` (object store, TTL `OPENDOC_IDEMPOTENCY_TTL_SECONDS`) plus in-process cache. |
 | §12.1 | `artifact_type` DB enum | **Partial** | `CheckConstraint` over the 9 plan values; stored as `String(64)`. |
 | §12.2 | `rebuild-index` command | **Not applicable** | Derived index tables are deliberately omitted (ADR); the canonical artifact is the source of truth. |
 | §7.2/§10 | Hybrid routing merge | **Works** | Native spans kept; OCR added only in uncovered regions, IoU + NFC-text dedup. |
-| §14 | Model registry, version pinning, calibration | **Missing** | Engine version strings are recorded; no registry, no Brier/reliability calibration. |
+| §14 | Model registry, version pinning, calibration | **Partial** | `eval/registry.py` + `eval/calibration.py` land and are tested; not wired into the pipeline or an API export endpoint yet. |
 | §14.4 | LLM extraction strategy | **Missing** | KIE is regex-based; `OPENDOC_LLM_*` is unused. |
-| §15.3–15.6 | Benchmark breadth, fair-comparison metadata | **Partial** | Real dated OCR benchmark saved; hardware/cold-start metadata not fully captured; no error taxonomy store. |
+| §15.3–15.6 | Benchmark breadth, fair-comparison metadata | **Works** | Clean + scan OCR benchmarks dated under `benchmarks/reports/`; `collect_metadata()` captures hardware/cold-start; `eval/error_report.py` §15.5 taxonomy. |
 | §15.4 | Golden dataset with boxes/reading order/tables | **Partial** | 10 synthetic samples with ground-truth text/fields; no bbox/order/table annotations. |
-| §16.2 | Public dataset integration (FUNSD/SROIE/…) | **Missing** | Not downloaded or integrated. |
+| §16.2 | Public dataset integration (FUNSD/SROIE/…) | **Partial** | CORD + SROIE 20-row reference subsets downloaded (licenses in `THIRD_PARTY_DATASETS.md`); FUNSD/DocVQA/etc. not present. |
 | §17.3 | seccomp / no-network / read-only rootfs for parsers | **Partial** | RLIMIT memory/CPU/wall-clock + hard kill + poison detection implemented; seccomp/network isolation is a deployment concern not enforced by code. |
-| §17.6 | TLS, encryption at rest, secret manager | **Missing** | Plaintext stack; secrets via env only. |
+| §17.6 | TLS, encryption at rest, secret manager | **Partial** | TLS helpers (`api/tls.py`, `scripts/gen_dev_certs.py`) and AES-GCM `security/encrypt.py` + `security/secrets.py` exist and are tested; storage put/get does **not** call encrypt yet; TLS not enabled unless `OPENDOC_TLS_*` set. |
 | §19.2 | Prometheus-style `/metrics` endpoint | **Works** | `/metrics` mounted (Prometheus text format) + `MetricsMiddleware` records per-method request counts/latency; worker job counters and queue depth gauges exposed. |
 | §19.3 | Distributed tracing wired | **Partial** | `start_span`/`span_context` wired with a no-op fallback; spans are emitted only when OpenTelemetry is installed and a tracer is configured. |
-| §20 | RabbitMQ queue | **Deferred** | DB-backed queue for MVP (ADR-002); at-least-once + DLQ semantics implemented. |
+| §20 | RabbitMQ queue | **Partial** | `queue/rabbitmq.py` + worker prefer-consume/fallback wired when `OPENDOC_RABBITMQ_URL` set (ADR-006). Default remains DB queue; API does not yet publish job envelopes to MQ. |
 | §21 | NestJS control plane | **Replaced** | Python-first per §26.2; FastAPI control plane documented in ADRs. |
 | §25 | Release tags, CHANGELOG | **Missing** | Version `0.1.0` in `pyproject.toml`; no tags yet. |
-| — | Real scanned-document accuracy | **Untested** | OCR measured only on clean synthetic renders; skew/noise/stamps/multi-column will degrade results. |
+| — | Real scanned-document accuracy | **Partial** | Synthetic degraded scans measured (`benchmarks/reports/ocr-vi-scan-*.md`); physical scanner captures and multi-column layouts still untested. |
 
 ---
 

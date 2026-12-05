@@ -1,0 +1,232 @@
+{
+  "schema_version": "1.0",
+  "name": "opendoc-scan-samples",
+  "description": "Ten degraded scan renditions of the synthetic PDFs in datasets/samples: rendered at 150 dpi, additive Gaussian noise (sigma 12), rotation drawn from -4 to 4 degrees, JPEG quality-60 round-trip, and a red stamp rectangle on three samples. ids carry the 'scan-' prefix; ground truth is copied from the source manifest. Fully synthetic, no real personal data.",
+  "generator": "scripts/gen_scan_samples.py",
+  "degradation": {
+    "seed": 20261205,
+    "render_dpi": 150,
+    "noise": "gaussian",
+    "noise_sigma": 12.0,
+    "noise_channels": "shared_luminance_plane",
+    "rotation_deg_range": [
+      -4.0,
+      4.0
+    ],
+    "jpeg_quality": 60,
+    "rotation_deg": {
+      "scan-synthetic-invoice-001": 1.243,
+      "scan-synthetic-invoice-002": -1.281,
+      "scan-synthetic-invoice-003": 3.719,
+      "scan-synthetic-invoice-004": -0.098,
+      "scan-synthetic-invoice-005": -0.239,
+      "scan-synthetic-report-001": -2.994,
+      "scan-synthetic-report-002": -2.442,
+      "scan-synthetic-report-003": -0.101,
+      "scan-synthetic-report-004": -0.752,
+      "scan-synthetic-receipt-001": 2.235
+    },
+    "stamped_sample_ids": [
+      "scan-synthetic-invoice-003",
+      "scan-synthetic-report-001",
+      "scan-synthetic-receipt-001"
+    ]
+  },
+  "samples": [
+    {
+      "id": "scan-synthetic-invoice-001",
+      "path": "invoice_001.png",
+      "split": "test",
+      "license": "synthetic",
+      "source": "scripts/gen_scan_samples.py",
+      "document_type": "invoice",
+      "category": "scanned_pdf",
+      "language": "vi",
+      "ground_truth_text": "HÓA ĐƠN BÁN HÀNG\nCông ty TNHH Mẫu An Phú\nSố hóa đơn: HD-2026-0001\nNgày: 01/03/2026\nKhách hàng: Công ty CP Thử Nghiệm Bình Minh\n\nMặt hàng | Số lượng | Đơn giá | Thành tiền\nDịch vụ tư vấn | 1 | 3.000.000 | 3.000.000\n\nTạm tính: 3.000.000 VND\nThuế GTGT (10%): 300.000 VND\nTổng thanh toán: 3.300.000 VND\nTài liệu tổng hợp – không chứa dữ liệu cá nhân thật.",
+      "ground_truth_fields": {
+        "invoice_number": "HD-2026-0001",
+        "issue_date": "2026-03-01",
+        "vendor": "Công ty TNHH Mẫu An Phú",
+        "buyer": "Công ty CP Thử Nghiệm Bình Minh",
+        "subtotal": "3000000",
+        "vat_amount": "300000",
+        "total_amount": "3300000",
+        "currency": "VND"
+      }
+    },
+    {
+      "id": "scan-synthetic-invoice-002",
+      "path": "invoice_002.png",
+      "split": "test",
+      "license": "synthetic",
+      "source": "scripts/gen_scan_samples.py",
+      "document_type": "invoice",
+      "category": "scanned_pdf",
+      "language": "vi",
+      "ground_truth_text": "HÓA ĐƠN BÁN HÀNG\nCông ty TNHH Văn Phòng Xanh\nSố hóa đơn: HD-2026-0142\nNgày: 12/03/2026\nKhách hàng: Trường THCS Hòa Bình\n\nMặt hàng | Số lượng | Đơn giá | Thành tiền\nGiấy in A4 | 20 | 65.000 | 1.300.000\nMực in đen | 4 | 320.000 | 1.280.000\n\nTạm tính: 2.580.000 VND\nThuế GTGT (10%): 258.000 VND\nTổng thanh toán: 2.838.000 VND\nTài liệu tổng hợp – không chứa dữ liệu cá nhân thật.",
+      "ground_truth_fields": {
+        "invoice_number": "HD-2026-0142",
+        "issue_date": "2026-03-12",
+        "vendor": "Công ty TNHH Văn Phòng Xanh",
+        "buyer": "Trường THCS Hòa Bình",
+        "subtotal": "2580000",
+        "vat_amount": "258000",
+        "total_amount": "2838000",
+        "currency": "VND"
+      }
+    },
+    {
+      "id": "scan-synthetic-invoice-003",
+      "path": "invoice_003.png",
+      "split": "test",
+      "license": "synthetic",
+      "source": "scripts/gen_scan_samples.py",
+      "document_type": "invoice",
+      "category": "scanned_pdf",
+      "language": "vi",
+      "ground_truth_text": "HÓA ĐƠN BÁN HÀNG\nCửa hàng Thiết Bị Minh Khai\nSố hóa đơn: HD-2026-0287\nNgày: 25/04/2026\nKhách hàng: Công ty TNHH Xây Dựng Đông Á\n\nMặt hàng | Số lượng | Đơn giá | Thành tiền\nMáy tính xách tay | 2 | 15.500.000 | 31.000.000\nChuột không dây | 5 | 250.000 | 1.250.000\n\nTạm tính: 32.250.000 VND\nThuế GTGT (8%): 2.580.000 VND\nTổng thanh toán: 34.830.000 VND\nTài liệu tổng hợp – không chứa dữ liệu cá nhân thật.",
+      "ground_truth_fields": {
+        "invoice_number": "HD-2026-0287",
+        "issue_date": "2026-04-25",
+        "vendor": "Cửa hàng Thiết Bị Minh Khai",
+        "buyer": "Công ty TNHH Xây Dựng Đông Á",
+        "subtotal": "32250000",
+        "vat_amount": "2580000",
+        "total_amount": "34830000",
+        "currency": "VND"
+      }
+    },
+    {
+      "id": "scan-synthetic-invoice-004",
+      "path": "invoice_004.png",
+      "split": "test",
+      "license": "synthetic",
+      "source": "scripts/gen_scan_samples.py",
+      "document_type": "invoice",
+      "category": "scanned_pdf",
+      "language": "vi",
+      "ground_truth_text": "HÓA ĐƠN BÁN HÀNG\nCông ty CP Dịch Vụ Sao Mai\nSố hóa đơn: HD-2026-0310\nNgày: 02/05/2026\nKhách hàng: Hợp tác xã Nông nghiệp Tân Thịnh\n\nMặt hàng | Số lượng | Đơn giá | Thành tiền\nPhí bảo trì | 12 | 450.000 | 5.400.000\nVật tư thay thế | 3 | 780.000 | 2.340.000\n\nTạm tính: 7.740.000 VND\nThuế GTGT (10%): 774.000 VND\nTổng thanh toán: 8.514.000 VND\nTài liệu tổng hợp – không chứa dữ liệu cá nhân thật.",
+      "ground_truth_fields": {
+        "invoice_number": "HD-2026-0310",
+        "issue_date": "2026-05-02",
+        "vendor": "Công ty CP Dịch Vụ Sao Mai",
+        "buyer": "Hợp tác xã Nông nghiệp Tân Thịnh",
+        "subtotal": "7740000",
+        "vat_amount": "774000",
+        "total_amount": "8514000",
+        "currency": "VND"
+      }
+    },
+    {
+      "id": "scan-synthetic-invoice-005",
+      "path": "invoice_005.png",
+      "split": "test",
+      "license": "synthetic",
+      "source": "scripts/gen_scan_samples.py",
+      "document_type": "invoice",
+      "category": "scanned_pdf",
+      "language": "vi",
+      "ground_truth_text": "HÓA ĐƠN BÁN HÀNG\nNhà sách Trí Tuệ\nSố hóa đơn: HD-2026-0441\nNgày: 18/06/2026\nKhách hàng: Trung tâm Giáo dục Ánh Dương\n\nMặt hàng | Số lượng | Đơn giá | Thành tiền\nSách giáo khoa | 40 | 95.000 | 3.800.000\nVở học sinh | 120 | 12.000 | 1.440.000\n\nTạm tính: 5.240.000 VND\nThuế GTGT (5%): 262.000 VND\nTổng thanh toán: 5.502.000 VND\nTài liệu tổng hợp – không chứa dữ liệu cá nhân thật.",
+      "ground_truth_fields": {
+        "invoice_number": "HD-2026-0441",
+        "issue_date": "2026-06-18",
+        "vendor": "Nhà sách Trí Tuệ",
+        "buyer": "Trung tâm Giáo dục Ánh Dương",
+        "subtotal": "5240000",
+        "vat_amount": "262000",
+        "total_amount": "5502000",
+        "currency": "VND"
+      }
+    },
+    {
+      "id": "scan-synthetic-report-001",
+      "path": "report_001.png",
+      "split": "val",
+      "license": "synthetic",
+      "source": "scripts/gen_scan_samples.py",
+      "document_type": "report",
+      "category": "scanned_pdf",
+      "language": "vi",
+      "ground_truth_text": "BÁO CÁO TỔNG KẾT QUÝ I\nPhòng Kinh doanh\nKỳ báo cáo: Quý I năm 2026\n\nDoanh thu đạt 125% kế hoạch.\nChi phí vận hành giảm 8%.\nTài liệu tổng hợp – không chứa dữ liệu cá nhân thật.",
+      "ground_truth_fields": {
+        "title": "BÁO CÁO TỔNG KẾT QUÝ I",
+        "department": "Phòng Kinh doanh",
+        "period": "Quý I năm 2026"
+      }
+    },
+    {
+      "id": "scan-synthetic-report-002",
+      "path": "report_002.png",
+      "split": "test",
+      "license": "synthetic",
+      "source": "scripts/gen_scan_samples.py",
+      "document_type": "report",
+      "category": "scanned_pdf",
+      "language": "vi",
+      "ground_truth_text": "BÁO CÁO TÀI CHÍNH THÁNG 4\nPhòng Kế toán\nKỳ báo cáo: Tháng 4 năm 2026\n\nTổng thu: 1.850.000.000 VND\nTổng chi: 1.320.000.000 VND\nLợi nhuận: 530.000.000 VND\nTài liệu tổng hợp – không chứa dữ liệu cá nhân thật.",
+      "ground_truth_fields": {
+        "title": "BÁO CÁO TÀI CHÍNH THÁNG 4",
+        "department": "Phòng Kế toán",
+        "period": "Tháng 4 năm 2026",
+        "tổng_thu": "1.850.000.000 VND",
+        "tổng_chi": "1.320.000.000 VND",
+        "lợi_nhuận": "530.000.000 VND"
+      }
+    },
+    {
+      "id": "scan-synthetic-report-003",
+      "path": "report_003.png",
+      "split": "test",
+      "license": "synthetic",
+      "source": "scripts/gen_scan_samples.py",
+      "document_type": "report",
+      "category": "scanned_pdf",
+      "language": "vi",
+      "ground_truth_text": "BÁO CÁO NHÂN SỰ NỬA ĐẦU NĂM\nPhòng Nhân sự\nKỳ báo cáo: Sáu tháng đầu năm 2026\n\nNhân viên mới: 24 người\nTỷ lệ nghỉ việc: 4,5%\nSố phòng ban: 8\nTài liệu tổng hợp – không chứa dữ liệu cá nhân thật.",
+      "ground_truth_fields": {
+        "title": "BÁO CÁO NHÂN SỰ NỬA ĐẦU NĂM",
+        "department": "Phòng Nhân sự",
+        "period": "Sáu tháng đầu năm 2026",
+        "nhân_viên_mới": "24 người",
+        "tỷ_lệ_nghỉ_việc": "4,5%",
+        "số_phòng_ban": "8"
+      }
+    },
+    {
+      "id": "scan-synthetic-report-004",
+      "path": "report_004.png",
+      "split": "test",
+      "license": "synthetic",
+      "source": "scripts/gen_scan_samples.py",
+      "document_type": "report",
+      "category": "scanned_pdf",
+      "language": "vi",
+      "ground_truth_text": "BÁO CÁO CHẤT LƯỢNG DỊCH VỤ\nPhòng Chăm sóc Khách hàng\nKỳ báo cáo: Quý II năm 2026\n\nĐiểm hài lòng trung bình: 4,6/5\nSố khiếu nại: 37\nThời gian phản hồi trung bình: 2,1 giờ\nTài liệu tổng hợp – không chứa dữ liệu cá nhân thật.",
+      "ground_truth_fields": {
+        "title": "BÁO CÁO CHẤT LƯỢNG DỊCH VỤ",
+        "department": "Phòng Chăm sóc Khách hàng",
+        "period": "Quý II năm 2026",
+        "diểm_hài_lòng_trung_bình": "4,6/5",
+        "số_khiếu_nại": "37",
+        "thời_gian_phản_hồi_trung_bình": "2,1 giờ"
+      }
+    },
+    {
+      "id": "scan-synthetic-receipt-001",
+      "path": "receipt_001.png",
+      "split": "test",
+      "license": "synthetic",
+      "source": "scripts/gen_scan_samples.py",
+      "document_type": "receipt",
+      "category": "scanned_pdf",
+      "language": "vi",
+      "ground_truth_text": "PHIẾU THU TIỀN\nMã phiếu: PT-2026-0099\nNgày: 30/06/2026\n\nPhí gửi xe: 50.000 VND\nPhí photo tài liệu: 120.000 VND\n\nTổng cộng: 170.000 VND\nTài liệu tổng hợp – không chứa dữ liệu cá nhân thật.",
+      "ground_truth_fields": {
+        "receipt_code": "PT-2026-0099",
+        "issue_date": "2026-06-30",
+        "total_amount": "170000",
+        "currency": "VND"
+      }
+    }
+  ]
+}

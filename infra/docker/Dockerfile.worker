@@ -50,6 +50,12 @@ COPY python ./python
 # and opendoc_ai.db (sqlalchemy) need but that are not yet in pyproject.toml.
 RUN pip install --no-cache-dir . pydantic-settings sqlalchemy
 
+# Optional extra dependencies (e.g., OCR engines like paddlepaddle paddleocr).
+# Build with: --build-arg EXTRA_DEPS="paddlepaddle paddleocr"
+# Default is empty, keeping the image light.
+ARG EXTRA_DEPS=""
+RUN if [ -n "$EXTRA_DEPS" ]; then pip install --no-cache-dir $EXTRA_DEPS; fi
+
 # Dedicated non-root runtime user. /data holds the SQLite database and the
 # local object store, so it must be writable by that user.
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin appuser \
@@ -59,5 +65,8 @@ RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin appuser \
 USER appuser
 
 VOLUME ["/data"]
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
+    CMD ["python", "-c", "import opendoc_ai.workers.worker"]
 
 ENTRYPOINT ["python", "-m", "opendoc_ai.workers.worker"]

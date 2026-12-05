@@ -9,17 +9,22 @@ info:
     `default`). The canonical document (see `CanonicalDocument`) is the source
     of truth; `GET /api/v1/runs/{run_id}/result` streams that artifact.
 
-    Error shapes: upload validation failures use the structured
-    `ErrorEnvelope` `{code, message, request_id, details}`. Lookup/state errors
-    are raised through FastAPI's `HTTPException` and therefore use the
-    `HTTPError` shape `{detail}` unless noted otherwise.
+    Error shapes: all error responses use the structured `ErrorEnvelope`
+    `{code, message, request_id, details}`. `code` is a stable taxonomy token
+    (`NOT_FOUND`, `DOCUMENT_NOT_FOUND`, `RUN_NOT_FOUND`, `PAGE_NOT_FOUND`,
+    `RESULT_NOT_READY`, `EXPORT_NOT_READY`, `NO_VERSION`, `CONFLICT`,
+    `FILE_TOO_LARGE`, `UNSUPPORTED_FORMAT`, `INVALID_INPUT`,
+    `VALIDATION_ERROR`, `RATE_LIMITED`, `INTERNAL_ERROR`, ...). Validation
+    failures (422) put per-field diagnostics under `details.errors`.
 servers:
   - url: http://localhost:8000
     description: Local development server
 tags:
   - name: health
   - name: documents
+  - name: uploads
   - name: runs
+  - name: observability
 paths:
   /healthz:
     get:
@@ -131,22 +136,31 @@ paths:
     delete:
       tags: [documents]
       operationId: deleteDocument
-      summary: Delete a document and its associated runs/artifacts
+      summary: Soft-delete a document
+      description: |
+        Marks the document `deleted` and stamps `deleted_at`. The row is kept
+        for audit; subsequent GETs return 404 for this workspace.
       parameters:
         - $ref: "#/components/parameters/WorkspaceHeader"
         - $ref: "#/components/parameters/DocumentId"
       responses:
         "200":
-          description: Document deleted.
+          description: Document soft-deleted.
           content:
             application/json:
               schema:
                 type: object
-                required: [deleted]
+                required: [document_id, status, deleted_at]
                 properties:
-                  deleted:
-                    type: boolean
-                    const: true
+                  document_id:
+                    type: string
+                    example: doc_0123456789abcdef
+                  status:
+                    type: string
+                    const: deleted
+                  deleted_at:
+                    type: string
+                    format: date-time
         "404":
           $ref: "#/components/responses/DocumentNotFound"
 
@@ -165,20 +179,128 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items]
+                required: [document_id, items]
                 properties:
+                  document_id:
+                    type: string
                   items:
                     type: array
                     items:
                       type: object
-                      required: [processing_run_id, status]
+                      required: [processing_run_id, status, stage, created_at]
                       properties:
                         processing_run_id:
                           type: string
                         status:
                           type: string
+                        stage:
+                          type: [string, "null"]
+                        created_at:
+                          type: string
+                          format: date-time
         "404":
           $ref: "#/components/responses/DocumentNotFound"
+
+  /api/v1/documents/upload-session:
+    post:
+      tags: [uploads]
+      operationId: createUploadSession
+      summary: Create a two-step upload session (reserve quarantine key)
+      description: |
+        Reserves a quarantine object key for a subsequent raw-body PUT.
+        Sessions expire after 15 minutes and are kept in-process for the MVP.
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [filename]
+              properties:
+                filename:
+                  type: string
+                  example: invoice.pdf
+                content_type:
+                  type: [string, "null"]
+                  example: application/pdf
+      responses:
+        "201":
+          description: Upload session created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadSessionCreated"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
+  /api/v1/uploads/{upload_id}:
+    put:
+      tags: [uploads]
+      operationId: putUploadBytes
+      summary: Send raw bytes for an existing upload session
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceHeader"
+        - $ref: "#/components/parameters/UploadId"
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: Bytes stored in quarantine.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadPutResult"
+        "404":
+          description: "Unknown upload session or workspace mismatch (`detail: upload_session_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          $ref: "#/components/responses/FileTooLarge"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
+  /api/v1/uploads/{upload_id}/complete:
+    post:
+      tags: [uploads]
+      operationId: completeUpload
+      summary: Validate quarantined bytes, promote, and enqueue a run
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceHeader"
+        - $ref: "#/components/parameters/UploadId"
+      responses:
+        "202":
+          description: Upload accepted and a run is queued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadAccepted"
+        "404":
+          description: "Unknown upload session (`detail: upload_session_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "Bytes were never PUT (`detail: upload_bytes_missing`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          $ref: "#/components/responses/FileTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedFormat"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
 
   /api/v1/documents/{document_id}/process:
     post:
@@ -259,6 +381,99 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HTTPError"
+
+  /api/v1/runs/{run_id}/pages/{page_number}/image:
+    get:
+      tags: [runs]
+      operationId: getRunPageImage
+      summary: Fetch the rendered PNG for a page of a completed run
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceHeader"
+        - $ref: "#/components/parameters/RunId"
+        - name: page_number
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: Rendered page image (PNG).
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        "404":
+          description: "Run or page image not found (`detail: run_not_found` or `page_image_not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HTTPError"
+
+  /api/v1/runs/{run_id}/events:
+    get:
+      tags: [runs]
+      operationId: getRunEvents
+      summary: Stream processing-run status changes (Server-Sent Events)
+      description: |
+        Emits `event: status` frames on every status/stage/progress change,
+        then `event: end` when the run reaches a terminal status
+        (`succeeded`, `failed`, `cancelled`, `review_required`), or
+        `event: timeout` when `max_seconds` elapses. A missing run yields a
+        real 404 before the stream starts; a run deleted mid-stream emits
+        `event: error`.
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceHeader"
+        - $ref: "#/components/parameters/RunId"
+        - name: poll_interval
+          in: query
+          schema:
+            type: number
+            default: 0.3
+            minimum: 0.02
+            maximum: 10.0
+          description: Seconds between database polls.
+        - name: max_seconds
+          in: query
+          schema:
+            type: number
+            default: 300.0
+            minimum: 0.05
+            maximum: 3600.0
+          description: Maximum stream duration before a timeout event.
+      responses:
+        "200":
+          description: SSE stream (`text/event-stream`).
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: |
+                  SSE frames. `data` is a JSON RunStatus snapshot for `status`;
+                  `end`/`timeout`/`error` carry a small object.
+        "404":
+          $ref: "#/components/responses/RunNotFound"
+
+  /metrics:
+    get:
+      tags: [observability]
+      operationId: getMetrics
+      summary: Prometheus exposition metrics
+      description: |
+        Plain-text Prometheus registry snapshot (request counters/latency,
+        job success/failure, queue depth). Not workspace-scoped.
+      responses:
+        "200":
+          description: Prometheus text exposition format.
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: |
+                  # HELP opendoc_http_requests_total Total HTTP requests.
+                  # TYPE opendoc_http_requests_total counter
+                  opendoc_http_requests_total{method="GET"} 1
 
   /api/v1/runs/{run_id}/result:
     get:
@@ -397,6 +612,13 @@ components:
       schema:
         type: string
         example: run_0123456789abcdef
+    UploadId:
+      name: upload_id
+      in: path
+      required: true
+      schema:
+        type: string
+        example: upl_0123456789abcdef
 
   responses:
     DocumentNotFound:
@@ -435,12 +657,31 @@ components:
   schemas:
     ErrorEnvelope:
       type: object
-      description: Structured upload-validation error.
+      description: |
+        Structured error body used by every non-2xx response (upload
+        validation, lookup/state failures, rate limits, validation errors).
       required: [code, message, request_id, details]
       properties:
         code:
           type: string
-          examples: [FILE_TOO_LARGE, UNSUPPORTED_FORMAT, INVALID_FILE, PASSWORD_PROTECTED, PAGE_LIMIT_EXCEEDED]
+          description: Stable error-taxonomy token.
+          examples:
+            - FILE_TOO_LARGE
+            - UNSUPPORTED_FORMAT
+            - INVALID_FILE
+            - PASSWORD_PROTECTED
+            - PAGE_LIMIT_EXCEEDED
+            - DOCUMENT_NOT_FOUND
+            - RUN_NOT_FOUND
+            - PAGE_NOT_FOUND
+            - RESULT_NOT_READY
+            - EXPORT_NOT_READY
+            - NO_VERSION
+            - CONFLICT
+            - NOT_FOUND
+            - VALIDATION_ERROR
+            - RATE_LIMITED
+            - INTERNAL_ERROR
         message:
           type: string
         request_id:
@@ -449,6 +690,9 @@ components:
         details:
           type: object
           additionalProperties: true
+          description: |
+            Optional structured context. For `VALIDATION_ERROR` this holds
+            `{"errors": [{"loc": ..., "msg": ..., "type": ...}]}`.
 
     HTTPError:
       type: object
@@ -474,6 +718,42 @@ components:
         status_url:
           type: string
           example: /api/v1/runs/run_0123456789abcdef
+
+    UploadSessionCreated:
+      type: object
+      required: [upload_id, upload_url, quarantine_key, expires_at, max_bytes]
+      properties:
+        upload_id:
+          type: string
+          example: upl_0123456789abcdef
+        upload_url:
+          type: string
+          description: Where to PUT the raw bytes.
+          example: /api/v1/uploads/upl_0123456789abcdef
+        quarantine_key:
+          type: string
+          description: Internal quarantine object key (not client-writable).
+        expires_at:
+          type: string
+          format: date-time
+        max_bytes:
+          type: integer
+          description: Configured upload size ceiling.
+
+    UploadPutResult:
+      type: object
+      required: [upload_id, size_bytes, sha256, status]
+      properties:
+        upload_id:
+          type: string
+        size_bytes:
+          type: integer
+        sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+        status:
+          type: string
+          const: uploaded
 
     ProcessAccepted:
       type: object

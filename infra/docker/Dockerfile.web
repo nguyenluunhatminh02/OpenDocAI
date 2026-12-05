@@ -36,6 +36,12 @@ RUN set -eux; \
       npm install --no-audit --no-fund; \
     fi
 
+# Optional extra npm dependencies.
+# Build with: --build-arg EXTRA_DEPS="some-package@version"
+# Default is empty.
+ARG EXTRA_DEPS=""
+RUN if [ -n "$EXTRA_DEPS" ]; then npm install --no-audit --no-fund $EXTRA_DEPS; fi
+
 # ---------------------------------------------------------------------------
 # Stage 2: builder — compile and normalise the runnable output into /out
 # ---------------------------------------------------------------------------
@@ -105,6 +111,9 @@ RUN printf '%s\n' \
 USER nextjs
 
 EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD wget -q -O /dev/null http://127.0.0.1:3000/ || exit 1
 
 ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["/app/entrypoint.sh"]

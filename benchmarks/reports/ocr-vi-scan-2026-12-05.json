@@ -1,0 +1,252 @@
+{
+  "type": "scan-benchmark",
+  "description": "Real scan-quality OCR benchmark over degraded samples from datasets/scan_samples, compared to the clean baseline.",
+  "date": "2026-12-05",
+  "manifest": "/home/kronosss2002/Desktop/AI_APPLIED/OpenDocAI/datasets/scan_samples/manifest.json",
+  "engine": "paddleocr",
+  "engine_version": "3.x",
+  "selection_note": "engine=paddleocr (auto; est 400s for 10 samples within 480s budget)",
+  "settings": {
+    "enable_ocr": true,
+    "ocr_language": "vie+eng",
+    "render_dpi": 200
+  },
+  "dataset": {
+    "name": "opendoc-scan-samples",
+    "path": "/home/kronosss2002/Desktop/AI_APPLIED/OpenDocAI/datasets/scan_samples",
+    "total_samples": 10,
+    "degrade_types": [
+      "noise",
+      "blur",
+      "skew",
+      "jpeg",
+      "low_contrast",
+      "uneven_light"
+    ]
+  },
+  "baseline": {
+    "source_report": "benchmarks/reports/ocr-vi-benchmark-2026-12-04.md",
+    "clean_engines": {
+      "paddleocr": {
+        "cer": 0.0779,
+        "wer": 0.33372
+      },
+      "easyocr": {
+        "cer": 0.14664,
+        "wer": 0.20342
+      }
+    },
+    "comparison_engine": "paddleocr",
+    "clean_mean_cer": 0.0779,
+    "clean_mean_wer": 0.33372,
+    "delta_mean_cer": 0.004671,
+    "delta_mean_wer": 0.031163,
+    "note": "Positive delta means the scan set is worse (higher error) than the clean 2026-12-04 baseline for the same engine."
+  },
+  "samples": [
+    {
+      "id": "scan-synthetic-invoice-001",
+      "source_id": "synthetic-invoice-001",
+      "path": "scan-synthetic-invoice-001.png",
+      "degrade_type": "noise",
+      "engine": "paddleocr",
+      "cer": 0.071225,
+      "wer": 0.305556,
+      "duration_ms": 64805.34,
+      "status": "ok",
+      "ref_chars": 351,
+      "hyp_chars": 328,
+      "warnings": []
+    },
+    {
+      "id": "scan-synthetic-invoice-002",
+      "source_id": "synthetic-invoice-002",
+      "path": "scan-synthetic-invoice-002.png",
+      "degrade_type": "blur",
+      "engine": "paddleocr",
+      "cer": 0.058667,
+      "wer": 0.246753,
+      "duration_ms": 40442.5,
+      "status": "ok",
+      "ref_chars": 375,
+      "hyp_chars": 356,
+      "warnings": []
+    },
+    {
+      "id": "scan-synthetic-invoice-003",
+      "source_id": "synthetic-invoice-003",
+      "path": "scan-synthetic-invoice-003.png",
+      "degrade_type": "skew",
+      "engine": "paddleocr",
+      "cer": 0.059701,
+      "wer": 0.259259,
+      "duration_ms": 41392.38,
+      "status": "ok",
+      "ref_chars": 402,
+      "hyp_chars": 380,
+      "warnings": []
+    },
+    {
+      "id": "scan-synthetic-invoice-004",
+      "source_id": "synthetic-invoice-004",
+      "path": "scan-synthetic-invoice-004.png",
+      "degrade_type": "jpeg",
+      "engine": "paddleocr",
+      "cer": 0.076336,
+      "wer": 0.353659,
+      "duration_ms": 40564.93,
+      "status": "ok",
+      "ref_chars": 393,
+      "hyp_chars": 365,
+      "warnings": []
+    },
+    {
+      "id": "scan-synthetic-invoice-005",
+      "source_id": "synthetic-invoice-005",
+      "path": "scan-synthetic-invoice-005.png",
+      "degrade_type": "low_contrast",
+      "engine": "paddleocr",
+      "cer": 0.084881,
+      "wer": 0.441558,
+      "duration_ms": 42744.21,
+      "status": "ok",
+      "ref_chars": 377,
+      "hyp_chars": 353,
+      "warnings": []
+    },
+    {
+      "id": "scan-synthetic-report-001",
+      "source_id": "synthetic-report-001",
+      "path": "scan-synthetic-report-001.png",
+      "degrade_type": "uneven_light",
+      "engine": "paddleocr",
+      "cer": 0.102857,
+      "wer": 0.425,
+      "duration_ms": 35661.35,
+      "status": "ok",
+      "ref_chars": 175,
+      "hyp_chars": 160,
+      "warnings": []
+    },
+    {
+      "id": "scan-synthetic-report-002",
+      "source_id": "synthetic-report-002",
+      "path": "scan-synthetic-report-002.png",
+      "degrade_type": "noise",
+      "engine": "paddleocr",
+      "cer": 0.068293,
+      "wer": 0.325,
+      "duration_ms": 36382.76,
+      "status": "ok",
+      "ref_chars": 205,
+      "hyp_chars": 191,
+      "warnings": []
+    },
+    {
+      "id": "scan-synthetic-report-003",
+      "source_id": "synthetic-report-003",
+      "path": "scan-synthetic-report-003.png",
+      "degrade_type": "blur",
+      "engine": "paddleocr",
+      "cer": 0.114583,
+      "wer": 0.454545,
+      "duration_ms": 37545.32,
+      "status": "ok",
+      "ref_chars": 192,
+      "hyp_chars": 174,
+      "warnings": []
+    },
+    {
+      "id": "scan-synthetic-report-004",
+      "source_id": "synthetic-report-004",
+      "path": "scan-synthetic-report-004.png",
+      "degrade_type": "skew",
+      "engine": "paddleocr",
+      "cer": 0.103604,
+      "wer": 0.4375,
+      "duration_ms": 43084.05,
+      "status": "ok",
+      "ref_chars": 222,
+      "hyp_chars": 204,
+      "warnings": []
+    },
+    {
+      "id": "scan-synthetic-receipt-001",
+      "source_id": "synthetic-receipt-001",
+      "path": "scan-synthetic-receipt-001.png",
+      "degrade_type": "jpeg",
+      "engine": "paddleocr",
+      "cer": 0.085561,
+      "wer": 0.4,
+      "duration_ms": 43617.48,
+      "status": "ok",
+      "ref_chars": 187,
+      "hyp_chars": 173,
+      "warnings": []
+    }
+  ],
+  "aggregate": {
+    "total_samples": 10,
+    "successful_samples": 10,
+    "failed_samples": 0,
+    "mean_cer": 0.082571,
+    "mean_wer": 0.364883,
+    "median_cer": 0.080608,
+    "median_wer": 0.37683,
+    "mean_duration_ms": 42624.032,
+    "total_duration_ms": 426240.32,
+    "success_rate": 1.0,
+    "by_degrade_type": {
+      "noise": {
+        "count": 2,
+        "mean_cer": 0.069759,
+        "mean_wer": 0.315278,
+        "mean_duration_ms": 50594.05
+      },
+      "blur": {
+        "count": 2,
+        "mean_cer": 0.086625,
+        "mean_wer": 0.350649,
+        "mean_duration_ms": 38993.91
+      },
+      "skew": {
+        "count": 2,
+        "mean_cer": 0.081653,
+        "mean_wer": 0.34838,
+        "mean_duration_ms": 42238.215
+      },
+      "jpeg": {
+        "count": 2,
+        "mean_cer": 0.080949,
+        "mean_wer": 0.37683,
+        "mean_duration_ms": 42091.205
+      },
+      "low_contrast": {
+        "count": 1,
+        "mean_cer": 0.084881,
+        "mean_wer": 0.441558,
+        "mean_duration_ms": 42744.21
+      },
+      "uneven_light": {
+        "count": 1,
+        "mean_cer": 0.102857,
+        "mean_wer": 0.425,
+        "mean_duration_ms": 35661.35
+      }
+    }
+  },
+  "runtime": {
+    "cold_run_ms": 426690.74
+  },
+  "failed_samples": [],
+  "warnings": [
+    "engine=paddleocr (auto; est 400s for 10 samples within 480s budget)"
+  ],
+  "notes": [
+    "Scan samples are synthetic degradations of the clean PDFs (datasets/samples), not physical scanner captures.",
+    "OCR ran with Settings(enable_ocr=True) via the direct engine (opendoc_ai.engines.ocr.registry), bypassing the API pipeline.",
+    "CER/WER computed against ground_truth_text copied from the clean manifest.",
+    "Selection: engine=paddleocr (auto; est 400s for 10 samples within 480s budget)."
+  ],
+  "timestamp": "2026-12-04T19:04:05.329027+00:00"
+}

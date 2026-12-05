@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.metadata
+import importlib.util
 import json
 import os
 import platform
@@ -340,6 +342,80 @@ def hardware_info() -> dict[str, Any]:
     return info
 
 
+# ---------------------------------------------------------------------------
+# §15.6 fair-comparison metadata
+# ---------------------------------------------------------------------------
+
+
+def _module_present(module_name: str) -> bool:
+    """Return whether *module_name* is importable, without importing it."""
+    try:
+        return importlib.util.find_spec(module_name) is not None
+    except (ImportError, ValueError, AttributeError, ModuleNotFoundError):
+        return False
+
+
+def _distribution_version(distribution: str) -> str | None:
+    """Return the installed distribution version, or None if absent."""
+    try:
+        return importlib.metadata.version(distribution)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+    except Exception:  # pragma: no cover - defensive
+        return None
+
+
+def _pin_engine_version(engine_name: str, status: dict[str, Any]) -> str | None:
+    """Resolve the pinned version string for an engine.
+
+    Prefers the version detected by :func:`engine_status`, falling back to
+    importlib.metadata for the corresponding distribution.
+    """
+    version = status.get("version")
+    if version is not None:
+        return str(version)
+
+    distribution_by_engine = {
+        "native-pdf": "pymupdf",
+        "tesseract": "pytesseract",
+        "docling": "docling",
+        "paddleocr": "paddleocr",
+    }
+    distribution = distribution_by_engine.get(engine_name)
+    if distribution is None:
+        return None
+    return _distribution_version(distribution)
+
+
+def collect_metadata(
+    engine_versions: dict[str, str | None] | None = None,
+    cold_start_samples: dict[str, str | None] | None = None,
+) -> dict[str, Any]:
+    """Capture Master Plan §15.6 fair-comparison metadata.
+
+    Records the processor, Python version, torch/paddle availability, CPU
+    count, pinned engine versions, and which sample per engine was the
+    cold-start (first) sample.
+
+    Args:
+        engine_versions: Mapping of engine name to pinned version string.
+        cold_start_samples: Mapping of engine name to the id of its first
+            (cold-start) sample.
+
+    Returns:
+        Metadata dictionary stored under ``report["metadata"]``.
+    """
+    return {
+        "processor": platform.processor() or platform.machine(),
+        "python_version": platform.python_version(),
+        "torch_present": _module_present("torch"),
+        "paddle_present": _module_present("paddle") or _module_present("paddleocr"),
+        "cpu_count": os.cpu_count(),
+        "engine_versions": dict(engine_versions or {}),
+        "cold_start_first_sample": dict(cold_start_samples or {}),
+    }
+
+
 def dataset_version(manifest_path: Path) -> dict[str, Any]:
     """Extract dataset identity/version from a manifest file (§15.5)."""
     meta: dict[str, Any] = {
@@ -567,6 +643,8 @@ def run_benchmark_from_config(
     taxonomy_counts: dict[str, int] = {key: 0 for key in FAILURE_TAXONOMY}
     engine_statuses: dict[str, dict[str, Any]] = {}
     results_by_engine: dict[str, dict[str, Any]] = {}
+    engine_versions: dict[str, str | None] = {}
+    cold_start_samples: dict[str, str | None] = {}
 
     for engine_name, engine_params in engines_config.items():
         print(f"[benchmark] Running engine: {engine_name}")
@@ -574,6 +652,7 @@ def run_benchmark_from_config(
 
         status = engine_status(engine_name)
         engine_statuses[engine_name] = status
+        engine_versions[engine_name] = _pin_engine_version(engine_name, status)
         if not status["available"]:
             print(f"  -> SKIP (missing deps: {status['requires']})")
             results_by_engine[engine_name] = {
@@ -617,6 +696,12 @@ def run_benchmark_from_config(
             taxonomy_counts=engine_taxonomy,
         )
         cold_duration_ms = (time.perf_counter() - run_started) * 1000.0
+
+        # Flag the first sample of the cold pass as the cold-start sample.
+        for sample_index, entry in enumerate(cold_samples):
+            entry["cold_start"] = sample_index == 0
+        if cold_samples:
+            cold_start_samples[engine_name] = cold_samples[0].get("id")
 
         # Warm runs: repeat the same input set after the cold start.
         warm_results: list[dict[str, Any]] = []
@@ -706,6 +791,7 @@ def run_benchmark_from_config(
         "engine_status": engine_statuses,
         "dataset": dataset_meta,
         "hardware": hardware,
+        "metadata": collect_metadata(engine_versions, cold_start_samples),
         "modes": {
             "cold_start": True,
             "warm_runs": warm_runs,
@@ -837,6 +923,10 @@ def run_smoke_benchmark(
         "engine_version": engine.version,
         "dataset": dataset_version(manifest_path),
         "hardware": hardware_info(),
+        "metadata": collect_metadata(
+            {"native-pdf": str(engine.version) if engine.version is not None else None},
+            {"native-pdf": samples[0].id if samples else None},
+        ),
         "modes": {"cold_start": True, "warm_runs": 0},
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "samples": results,
@@ -1012,11 +1102,47 @@ def generate_markdown_report(report: dict[str, Any]) -> str:
         f"- Cold start measured: {modes.get('cold_start', False)}",
         f"- Warm runs per engine: {modes.get('warm_runs', 0)}",
         "",
-        "## Summary",
-        "",
-        "| Engine | Status | Version | Mean CER | Mean WER | Samples |",
-        "|--------|--------|---------|----------|----------|---------|",
     ]
+
+    metadata = report.get("metadata") or {}
+    if metadata:
+        versions = metadata.get("engine_versions") or {}
+        cold_first = metadata.get("cold_start_first_sample") or {}
+        lines.extend(
+            [
+                "## Metadata (§15.6)",
+                "",
+                f"- Processor: {metadata.get('processor', 'N/A')}",
+                f"- Python: {metadata.get('python_version', 'N/A')}",
+                f"- CPU count: {metadata.get('cpu_count', 'N/A')}",
+                f"- torch present: {metadata.get('torch_present', False)}",
+                f"- paddle present: {metadata.get('paddle_present', False)}",
+                "- Pinned engine versions: "
+                + (
+                    ", ".join(f"{name}={version or 'N/A'}" for name, version in versions.items())
+                    if versions
+                    else "N/A"
+                ),
+                "- Cold-start (first) sample per engine: "
+                + (
+                    ", ".join(
+                        f"{name}={sample_id}" for name, sample_id in cold_first.items()
+                    )
+                    if cold_first
+                    else "N/A"
+                ),
+                "",
+            ]
+        )
+
+    lines.extend(
+        [
+            "## Summary",
+            "",
+            "| Engine | Status | Version | Mean CER | Mean WER | Samples |",
+            "|--------|--------|---------|----------|----------|---------|",
+        ]
+    )
 
     engines = report.get("engines", {})
     for engine_name, result in engines.items():

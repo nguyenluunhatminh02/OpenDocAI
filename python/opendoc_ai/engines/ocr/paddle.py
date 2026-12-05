@@ -134,7 +134,7 @@ class PaddleOcrEngine:
                     y0=float(min(ys)),
                     x1=float(max(xs)),
                     y1=float(max(ys)),
-                    confidence=score if score else None,
+                    confidence=score if score is not None else None,
                 )
             )
         return OcrResult(lines=lines, language=language, engine=self.name, engine_version=self.version)

@@ -9,6 +9,9 @@
 # Optional S3-compatible storage (profile "s3", SeaweedFS — NOT MinIO).
 #   docker compose --profile s3 up --build
 #
+# Optional RabbitMQ message queue (profile "rabbitmq").
+#   docker compose --profile rabbitmq up --build
+#
 # Configuration lives in .env (copy .env.example -> .env). Compose reads .env
 # automatically for interpolation; every value below has a safe default so the
 # stack is valid even before .env exists.
@@ -38,6 +41,16 @@ x-app-common: &app-common
     OPENDOC_WORKER_MAX_ATTEMPTS: ${OPENDOC_WORKER_MAX_ATTEMPTS:-3}
     OPENDOC_LLM_PROVIDER: ${OPENDOC_LLM_PROVIDER:-}
     OPENDOC_LLM_API_KEY: ${OPENDOC_LLM_API_KEY:-}
+    # Rate limiting and quota (§17.2) — null-passthrough: only set when .env has a value
+    OPENDOC_QUOTA_BYTES_PER_WORKSPACE:
+    OPENDOC_RATE_LIMIT_RPM:
+    # API key auth (optional; when set, every request must present it)
+    OPENDOC_API_KEY:
+    # TLS (optional; when set, uvicorn serves HTTPS)
+    OPENDOC_TLS_CERTFILE:
+    OPENDOC_TLS_KEYFILE:
+    # RabbitMQ (optional; when unset, worker falls back to in-process polling)
+    OPENDOC_RABBITMQ_URL:
   volumes:
     - ./data:/data
 
@@ -66,6 +79,7 @@ services:
       start_period: 15s
 
   # Same image as api, but runs the background queue worker instead of uvicorn.
+  # Hardened: read-only rootfs, tmpfs for scratch, resource limits, no-new-privileges (§17.3).
   worker:
     <<: *app-common
     command: ["python", "-m", "opendoc_ai.workers.worker"]
@@ -75,6 +89,8 @@ services:
     mem_limit: 1g
     cpus: 1.0
     pids_limit: 256
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       api:
         condition: service_started
@@ -114,6 +130,11 @@ services:
 
   # Optional PostgreSQL. Enable with: --profile postgres
   # FAIL-FAST: refuses to start with default/empty POSTGRES_PASSWORD (§17.6).
+  # Compose interpolates every service regardless of profiles, so a compose-level
+  # ${POSTGRES_PASSWORD:?...} would break `docker compose config -q` without .env.
+  # The required-var syntax therefore lives in the entrypoint shell: POSIX
+  # ${VAR:?message} runs only when this container starts = only when the
+  # postgres profile is enabled.
   db:
     image: postgres:16-alpine
     profiles: ["postgres"]
@@ -122,6 +143,7 @@ services:
       - /bin/sh
       - -c
       - |
+        : "$${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set to a strong, non-default value when using --profile postgres}"
         if [ -z "$$POSTGRES_PASSWORD" ] || [ "$$POSTGRES_PASSWORD" = "changeme" ]; then
           echo "ERROR: POSTGRES_PASSWORD must be set to a strong, non-default value in .env" >&2
           echo "Refusing to start with default/empty credentials (§17.6)." >&2
@@ -162,6 +184,26 @@ services:
       retries: 5
       start_period: 20s
 
+  # Optional RabbitMQ message queue. Enable with: --profile rabbitmq
+  # Then set OPENDOC_RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672 in .env.
+  # The management UI is available at http://localhost:15672 (guest/guest).
+  rabbitmq:
+    image: rabbitmq:3-management
+    profiles: ["rabbitmq"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${RABBITMQ_AMQP_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_MGMT_PORT:-15672}:15672"
+    volumes:
+      - rmqdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
 volumes:
   pgdata:
   s3data:
+  rmqdata:

@@ -211,6 +211,28 @@ export interface ProcessResponse {
   processing_run_id: string;
 }
 
+/**
+ * Response from POST /api/v1/documents/upload-session (§13.2 two-step upload).
+ * `upload_url` is relative to API_BASE (e.g. "/api/v1/uploads/{upload_id}");
+ * PUT the raw bytes there with the same X-Workspace, then POST
+ * /api/v1/uploads/{upload_id}/complete.
+ */
+export interface UploadSession {
+  upload_id: string;
+  upload_url: string;
+  quarantine_key: string;
+  expires_at: string; // ISO 8601 datetime (UTC)
+  max_bytes: number;
+}
+
+/** Response from PUT /api/v1/uploads/{upload_id} (raw bytes accepted). */
+export interface PutUploadResponse {
+  upload_id: string;
+  size_bytes: number;
+  sha256: string;
+  status: string; // "uploaded"
+}
+
 /** Envelope returned by GET /api/v1/documents */
 export interface DocumentListResponse {
   items: DocumentSummary[];

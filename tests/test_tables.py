@@ -101,11 +101,12 @@ def test_extract_tables_without_pymupdf():
     import sys
     from unittest.mock import patch
 
+    import importlib
+    import opendoc_ai.tables.extractor as extractor_module
+
     # Temporarily hide pymupdf
     with patch.dict(sys.modules, {"pymupdf": None}):
         # Re-import to trigger the import guard
-        import importlib
-        import opendoc_ai.tables.extractor as extractor_module
         importlib.reload(extractor_module)
 
         # Create a mock page object
@@ -115,5 +116,7 @@ def test_extract_tables_without_pymupdf():
         result = extractor_module.extract_tables(MockPage(), 1)
         assert result == []
 
-        # Reload again to restore normal state
-        importlib.reload(extractor_module)
+    # CRITICAL: restore reload MUST run AFTER the patch exits, otherwise the
+    # module is reloaded while pymupdf is still None and _HAS_PYMUPDF stays
+    # False for every later test in the session (test pollution).
+    importlib.reload(extractor_module)

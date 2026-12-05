@@ -36,6 +36,24 @@ from opendoc_ai.ingestion.validate import ValidationError, validate_upload
 from opendoc_ai.storage.local import LocalObjectStore
 
 try:
+    from opendoc_ai.api.idempotency_store import IdempotencyStore
+except Exception:  # pragma: no cover - optional module
+    IdempotencyStore = None  # type: ignore[assignment]
+
+try:
+    from opendoc_ai.api.quota import QuotaExceeded, check_rate, enforce_quota
+except Exception:  # pragma: no cover - optional module
+    QuotaExceeded = None  # type: ignore[assignment]
+    check_rate = None  # type: ignore[assignment]
+    enforce_quota = None  # type: ignore[assignment]
+
+try:
+    from opendoc_ai.storage.presign import PresignError, presign_upload
+except Exception:  # pragma: no cover - optional module
+    PresignError = None  # type: ignore[assignment]
+    presign_upload = None  # type: ignore[assignment]
+
+try:
     from opendoc_ai.api.sse import router as sse_router
     _SSE_ROUTER = sse_router
 except Exception:
@@ -127,8 +145,107 @@ if _AUDIT_MIDDLEWARE is not None and os.environ.get("OPENDOC_AUDIT_ENABLED", "tr
         pass
 
 
-def _store() -> LocalObjectStore:
-    return LocalObjectStore(get_settings().data_dir / "objects")
+def _store():
+    """Return the configured object store (local/S3, optionally encrypted)."""
+    from opendoc_ai.storage.factory import get_store
+
+    return get_store()
+
+
+def _idempotency_store() -> "IdempotencyStore | None":
+    """Durable IdempotencyStore when the module is available, else None."""
+    if IdempotencyStore is None:
+        return None
+    try:
+        return IdempotencyStore(_store())
+    except Exception:
+        return None
+
+
+def _idem_get(key: str) -> dict | None:
+    """Look up an Idempotency-Key: durable store first, then in-process cache."""
+    if not key:
+        return None
+    store = _idempotency_store()
+    if store is not None:
+        try:
+            cached = store.get(key)
+            if cached is not None:
+                # Warm the process-local cache so subsequent hits are cheap.
+                _IDEMPOTENCY_CACHE[key] = cached
+                return cached
+        except Exception:
+            pass
+    return _IDEMPOTENCY_CACHE.get(key)
+
+
+def _idem_put(key: str, payload: dict) -> None:
+    """Persist an idempotent response (in-process always; durable when possible)."""
+    if not key:
+        return
+    _IDEMPOTENCY_CACHE[key] = payload
+    store = _idempotency_store()
+    if store is not None:
+        try:
+            store.put(key, payload)
+        except Exception:
+            pass
+
+
+def _check_workspace_rate(workspace: str, request_id: str) -> JSONResponse | None:
+    """Sliding-window rate limit when ``OPENDOC_RATE_LIMIT_RPM`` is set.
+
+    Returns a 429 envelope when the workspace is over budget, else None.
+    Disabled (always allows) when the setting is None.
+    """
+    if check_rate is None:
+        return None
+    settings = get_settings()
+    if settings.rate_limit_rpm is None:
+        return None
+    try:
+        if not check_rate(workspace):
+            return _error(
+                429,
+                "RATE_LIMITED",
+                "Rate limit exceeded for this workspace.",
+                request_id,
+                {"rate_limit_rpm": settings.rate_limit_rpm},
+            )
+    except Exception:
+        return None
+    return None
+
+
+def _enforce_upload_quota(session: Session, workspace: str, incoming_bytes: int, request_id: str) -> JSONResponse | None:
+    """Per-workspace storage quota when ``OPENDOC_QUOTA_BYTES_PER_WORKSPACE`` is set.
+
+    Returns a 507 envelope when the quota would be exceeded, else None.
+    Disabled (always allows) when the setting is None.
+    """
+    if enforce_quota is None or QuotaExceeded is None:
+        return None
+    settings = get_settings()
+    if settings.quota_bytes_per_workspace is None:
+        return None
+    try:
+        ws = ensure_workspace(session, workspace)
+        enforce_quota(session, ws.id, incoming_bytes)
+    except QuotaExceeded as exc:
+        return _error(
+            507,
+            "STORAGE_QUOTA_EXCEEDED",
+            str(exc),
+            request_id,
+            {
+                "used_bytes": exc.used_bytes,
+                "quota_bytes": exc.quota_bytes,
+                "incoming_bytes": exc.incoming_bytes,
+            },
+        )
+    except Exception:
+        return None
+    return None
 
 
 def _request_id(request: Request) -> str:
@@ -165,6 +282,8 @@ async def http_exception_handler(request: Request, exc: HTTPException):
         code = "RUN_NOT_FOUND"
     elif detail == "page_not_found":
         code = "PAGE_NOT_FOUND"
+    elif detail == "page_image_not_found":
+        code = "PAGE_IMAGE_NOT_FOUND"
     elif detail.startswith("result_not_ready"):
         code = "RESULT_NOT_READY"
     elif detail == "export_not_ready":
@@ -189,6 +308,28 @@ async def generic_exception_handler(request: Request, exc: Exception):
     return _error(500, "INTERNAL_ERROR", "internal_server_error", rid)
 
 
+def ssl_kwargs() -> dict[str, str]:
+    """TLS kwargs for ``uvicorn.run`` when ``OPENDOC_TLS_*`` are both set.
+
+    Usage (does **not** change the plain ``opendoc_ai.api.app:app`` entrypoint)::
+
+        import uvicorn
+        from opendoc_ai.api.app import app, ssl_kwargs
+        uvicorn.run(app, host="0.0.0.0", port=8000, **ssl_kwargs())
+
+    Or with the CLI (same env vars)::
+
+        OPENDOC_TLS_CERTFILE=/path/dev.crt OPENDOC_TLS_KEYFILE=/path/dev.key \
+          uvicorn opendoc_ai.api.app:app --ssl-certfile /path/dev.crt \
+          --ssl-keyfile /path/dev.key
+
+    Returns ``{}`` (plain HTTP) when either cert or key is unset.
+    """
+    from opendoc_ai.api.tls import build_ssl_kwargs
+
+    return build_ssl_kwargs(get_settings())
+
+
 @app.get("/healthz")
 def healthz() -> dict:
     return {"status": "ok"}
@@ -205,9 +346,14 @@ async def upload_document(
     data = await file.read()
     request_id = _request_id(request)
 
-    if idempotency_key and idempotency_key in _IDEMPOTENCY_CACHE:
-        cached = _IDEMPOTENCY_CACHE[idempotency_key]
-        return JSONResponse(status_code=202, content=cached)
+    if idempotency_key:
+        cached = _idem_get(idempotency_key)
+        if cached is not None:
+            return JSONResponse(status_code=202, content=cached)
+
+    rate_err = _check_workspace_rate(workspace, _request_id(request))
+    if rate_err is not None:
+        return rate_err
 
     store = _store()
     doc_id = f"doc_{uuid.uuid4().hex[:16]}"
@@ -249,6 +395,9 @@ async def upload_document(
     source_key = promoted.validated_key
 
     with get_session() as session:
+        quota_err = _enforce_upload_quota(session, workspace, promoted.size_bytes, request_id)
+        if quota_err is not None:
+            return quota_err
         ws = ensure_workspace(session, workspace)
         document = Document(
             id=doc_id,
@@ -288,7 +437,7 @@ async def upload_document(
         "status_url": f"/api/v1/runs/{run_id}",
     }
     if idempotency_key:
-        _IDEMPOTENCY_CACHE[idempotency_key] = result
+        _idem_put(idempotency_key, result)
     return result
 
 
@@ -322,6 +471,10 @@ async def create_upload_session(
     content_type = body.get("content_type")
     settings = get_settings()
 
+    rate_err = _check_workspace_rate(workspace, _request_id(request))
+    if rate_err is not None:
+        return rate_err
+
     _prune_upload_sessions()
     upload_id = f"upl_{uuid.uuid4().hex[:16]}"
     from opendoc_ai.storage.quarantine import generate_internal_key
@@ -337,13 +490,39 @@ async def create_upload_session(
         "size_bytes": None,
         "sha256": None,
     }
-    return {
+    response = {
         "upload_id": upload_id,
         "upload_url": f"/api/v1/uploads/{upload_id}",
         "quarantine_key": quarantine_key,
         "expires_at": datetime.fromtimestamp(expires_at, timezone.utc).isoformat(),
         "max_bytes": settings.max_upload_bytes,
     }
+    # Presigned upload (opt-in): include storage/presign.presign_upload() output
+    # when OPENDOC_PRESIGN_ENABLED is true. Local stores return an API-relative
+    # URL (kept as upload_url above for the session flow); S3 returns a real
+    # signed PUT which we surface under upload_url + method/headers.
+    if settings.presign_enabled and presign_upload is not None:
+        try:
+            presigned = presign_upload(
+                _store(),
+                key=quarantine_key,
+                content_type=content_type or "application/octet-stream",
+                max_bytes=settings.max_upload_bytes,
+                expires_in=settings.presign_expiry_seconds,
+            )
+            response["method"] = presigned.get("method", "PUT")
+            response["headers"] = presigned.get("headers", {})
+            # Real absolute URLs (S3) replace the session URL; local
+            # API-relative paths stay on the session PUT route.
+            signed_url = str(presigned.get("upload_url") or "")
+            if signed_url.startswith(("http://", "https://")):
+                response["upload_url"] = signed_url
+            response["presigned"] = presigned
+        except PresignError as exc:
+            return _error(422, exc.code, exc.message, _request_id(request))
+        except Exception:
+            pass  # presign is best-effort; session creation still succeeds
+    return response
 
 
 @app.put("/api/v1/uploads/{upload_id}", status_code=200)
@@ -352,6 +531,10 @@ async def put_upload_bytes(
     request: Request,
     workspace: str = Header(default="default", alias="X-Workspace"),
 ):
+    rate_err = _check_workspace_rate(workspace, _request_id(request))
+    if rate_err is not None:
+        return rate_err
+
     _prune_upload_sessions()
     session_info = _UPLOAD_SESSIONS.get(upload_id)
     if session_info is None or session_info["workspace"] != workspace:
@@ -386,6 +569,9 @@ def complete_upload(
     workspace: str = Header(default="default", alias="X-Workspace"),
 ):
     settings = get_settings()
+    rate_err = _check_workspace_rate(workspace, _request_id(request))
+    if rate_err is not None:
+        return rate_err
     _prune_upload_sessions()
     session_info = _UPLOAD_SESSIONS.get(upload_id)
     if session_info is None or session_info["workspace"] != workspace:
@@ -424,6 +610,11 @@ def complete_upload(
         return _error(422, exc.code, exc.message, _request_id(request))
 
     with get_session() as session:
+        quota_err = _enforce_upload_quota(
+            session, workspace, int(session_info["size_bytes"] or 0), _request_id(request)
+        )
+        if quota_err is not None:
+            return quota_err
         ws = ensure_workspace(session, workspace)
         session.add(
             Document(
@@ -591,20 +782,75 @@ def run_page(
     raise HTTPException(status_code=404, detail="page_not_found")
 
 
+@app.get("/api/v1/runs/{run_id}/pages/{page_number}/image")
+def run_page_image(
+    run_id: str,
+    page_number: int,
+    workspace: str = Header(default="default", alias="X-Workspace"),
+):
+    """Serve the rendered PNG for a page (artifact ``page_image_pNNNN``).
+
+    Workspace-scoped: the run must belong to ``X-Workspace``. Returns 404 when
+    the page image artifact is missing (never rendered, or wrong page).
+    """
+    with get_session() as session:
+        ws = ensure_workspace(session, workspace)
+        run = get_run(session, run_id, ws.id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="run_not_found")
+        arts = {a.artifact_type: a.object_key for a in artifacts_for_run(session, run_id)}
+        artifact_type = f"page_image_p{page_number:04d}"
+        # Prefer the registry row when present; fall back to the worker's
+        # conventional object key (page_image_pNNNN rows may be absent from
+        # the artifacts table depending on schema constraints).
+        key = arts.get(artifact_type) or f"runs/{run_id}/{artifact_type}"
+    store = _store()
+    if not store.exists(key):
+        raise HTTPException(status_code=404, detail="page_image_not_found")
+    return Response(content=store.get(key), media_type="image/png")
+
+
 @app.post("/api/v1/documents/{document_id}/process", status_code=202)
-def reprocess(
+async def reprocess(
     document_id: str,
     request: Request,
     workspace: str = Header(default="default", alias="X-Workspace"),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     pipeline_profile: str | None = None,
 ):
-    if idempotency_key and idempotency_key in _IDEMPOTENCY_CACHE:
-        cached = _IDEMPOTENCY_CACHE[idempotency_key]
-        return JSONResponse(status_code=202, content=cached)
+    if idempotency_key:
+        cached = _idem_get(idempotency_key)
+        if cached is not None:
+            return JSONResponse(status_code=202, content=cached)
+
+    rate_err = _check_workspace_rate(workspace, _request_id(request))
+    if rate_err is not None:
+        return rate_err
+
+    # FR-008: optional JSON body with per-run pipeline overrides.
+    from opendoc_ai.api.run_options import parse_run_options
+
+    body: dict | None = None
+    content_type = (request.headers.get("content-type") or "").lower()
+    if content_type.startswith("application/json"):
+        try:
+            parsed = await request.json()
+            if isinstance(parsed, dict):
+                body = parsed
+        except Exception:
+            body = None
+    options = parse_run_options(body)
 
     settings = get_settings()
-    profile = pipeline_profile or settings.default_pipeline_profile
+    profile = (
+        options.get("pipeline_profile")
+        or pipeline_profile
+        or settings.default_pipeline_profile
+    )
+    # Persist the full override set (including the effective profile) so the
+    # worker can replay the exact configuration for this run.
+    config = dict(options)
+    config["pipeline_profile"] = profile
     with get_session() as session:
         ws = ensure_workspace(session, workspace)
         doc = get_document(session, document_id, ws.id)
@@ -620,6 +866,7 @@ def reprocess(
             pipeline_profile=profile,
             engine_name="pipeline",
             engine_version="0.1.0",
+            config_json=json.dumps(config, ensure_ascii=False),
             status="queued",
             total_pages=version.page_count,
         )
@@ -628,7 +875,7 @@ def reprocess(
         run_id = run.id
     result = {"processing_run_id": run_id, "status": "queued", "status_url": f"/api/v1/runs/{run_id}"}
     if idempotency_key:
-        _IDEMPOTENCY_CACHE[idempotency_key] = result
+        _idem_put(idempotency_key, result)
     return result
 
 

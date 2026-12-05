@@ -331,13 +331,7 @@
           "title": "Html Artifact"
         }
       },
-      "required": [
-        "id",
-        "type",
-        "reading_order",
-        "bbox",
-        "provenance"
-      ],
+      "required": [],
       "title": "Element",
       "type": "object"
     },
@@ -367,7 +361,8 @@
     },
     "Origin": {
       "enum": [
-        "top_left"
+        "top_left",
+        "bottom_right"
       ],
       "title": "Origin",
       "type": "string"

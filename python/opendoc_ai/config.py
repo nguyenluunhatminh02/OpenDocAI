@@ -63,6 +63,30 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = 0  # 0 = unlimited
     storage_quota_bytes: int = 0  # 0 = unlimited
 
+    # Message queue (optional; when unset, worker falls back to in-process polling)
+    rabbitmq_url: str | None = None
+    rabbitmq_queue: str = "opendoc.jobs"
+
+    # TLS (optional; when unset, plain HTTP is used)
+    tls_certfile: str | None = None
+    tls_keyfile: str | None = None
+
+    # Presigned upload URLs (opt-in)
+    presign_enabled: bool = False
+    presign_expiry_seconds: int = 900
+
+    # At-rest encryption key (optional; when unset, objects are stored unencrypted)
+    encryption_key: str | None = None
+
+    # Per-workspace storage quota in bytes (None = unlimited)
+    quota_bytes_per_workspace: int | None = None
+
+    # Requests-per-minute limit (None = unlimited)
+    rate_limit_rpm: int | None = None
+
+    # Idempotency-key record TTL
+    idempotency_ttl_seconds: int = 86400
+
 
 @lru_cache
 def get_settings() -> Settings:

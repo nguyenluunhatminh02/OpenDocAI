@@ -40,6 +40,12 @@ COPY python/ ./python/
 # Install the project (and its runtime dependencies declared in pyproject).
 RUN pip install .
 
+# Optional extra dependencies (e.g., OCR engines like paddlepaddle paddleocr).
+# Build with: --build-arg EXTRA_DEPS="paddlepaddle paddleocr"
+# Default is empty, keeping the image light.
+ARG EXTRA_DEPS=""
+RUN if [ -n "$EXTRA_DEPS" ]; then pip install --no-cache-dir $EXTRA_DEPS; fi
+
 # ---- Runtime stage --------------------------------------------------------
 FROM python:3.12-slim AS runtime
 

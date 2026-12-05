@@ -10,10 +10,12 @@ import type {
   DocumentSummary,
   ExportFormat,
   ProcessResponse,
+  PutUploadResponse,
   ReviewPayload,
   RunPageResponse,
   RunStatus,
   UploadResponse,
+  UploadSession,
 } from './types';
 
 export const API_BASE =
@@ -219,6 +221,70 @@ export async function saveReview(
   return request<ReviewPayload>(
     `/api/v1/runs/${encodeURIComponent(id)}/review`,
     { method: 'POST', body: JSON.stringify(payload) },
+    workspace,
+  );
+}
+
+/**
+ * Reserve a two-step upload session (§13.2).
+ * POST /api/v1/documents/upload-session with {filename, content_type}.
+ * Returns an UploadSession containing the upload_id, the relative upload_url
+ * (PUT raw bytes there), the quarantine_key, an ISO expires_at, and max_bytes.
+ */
+export async function createUploadSession(
+  filename: string,
+  contentType: string,
+  workspace: string = DEFAULT_WORKSPACE,
+): Promise<UploadSession> {
+  return request<UploadSession>(
+    '/api/v1/documents/upload-session',
+    {
+      method: 'POST',
+      body: JSON.stringify({ filename, content_type: contentType }),
+    },
+    workspace,
+  );
+}
+
+/**
+ * Send the raw bytes for a previously reserved upload session.
+ * PUT /api/v1/uploads/{upload_id} with the file's raw body and the same
+ * X-Workspace header used when creating the session.
+ */
+export async function putUpload(
+  uploadId: string,
+  blob: Blob,
+  contentType: string,
+  workspace: string = DEFAULT_WORKSPACE,
+): Promise<PutUploadResponse> {
+  const res = await fetch(`${API_BASE}/api/v1/uploads/${encodeURIComponent(uploadId)}`, {
+    method: 'PUT',
+    headers: {
+      'X-Workspace': workspace,
+      'Content-Type': contentType,
+    },
+    body: blob,
+  });
+
+  if (!res.ok) {
+    throw await errorFromResponse(res);
+  }
+
+  return (await res.json()) as PutUploadResponse;
+}
+
+/**
+ * Finalise the two-step upload: validate bytes, promote from quarantine,
+ * create the document/run rows, and enqueue processing.
+ * POST /api/v1/uploads/{upload_id}/complete -> UploadResponse.
+ */
+export async function completeUpload(
+  uploadId: string,
+  workspace: string = DEFAULT_WORKSPACE,
+): Promise<UploadResponse> {
+  return request<UploadResponse>(
+    `/api/v1/uploads/${encodeURIComponent(uploadId)}/complete`,
+    { method: 'POST' },
     workspace,
   );
 }
