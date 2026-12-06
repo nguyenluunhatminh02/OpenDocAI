@@ -48,7 +48,7 @@ class Workspace(Base):
     __tablename__ = "workspaces"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uuid("ws"))
-    name: Mapped[str] = mapped_column(String(255))
+    name: Mapped[str] = mapped_column(String(255), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
     documents: Mapped[list["Document"]] = relationship(back_populates="workspace")
@@ -91,7 +91,7 @@ class ProcessingRun(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uuid("run"))
     document_version_id: Mapped[str] = mapped_column(ForeignKey("document_versions.id"), index=True)
-    workspace_id: Mapped[str] = mapped_column(String(64), index=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
     pipeline_profile: Mapped[str] = mapped_column(String(64))
     pipeline_version: Mapped[str] = mapped_column(String(64), default="0.1.0")
     engine_name: Mapped[str] = mapped_column(String(64))
@@ -141,3 +141,26 @@ class ReviewEvent(Base):
     before_json: Mapped[str] = mapped_column(Text, default="{}")
     after_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class UploadSession(Base):
+    """Two-step upload session state (§13.2), stored in the DB so any API
+    replica can serve PUT/complete for a session created elsewhere.
+
+    ``workspace_id`` stores the raw workspace header string (no FK): it is
+    compared against the principal's workspace before any workspace row is
+    guaranteed to exist. ``size_bytes IS NULL`` doubles as the "bytes missing"
+    discriminator used by the complete-upload 409 path.
+    """
+
+    __tablename__ = "upload_sessions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(String(64), index=True)
+    filename: Mapped[str] = mapped_column(String(512))
+    content_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    quarantine_key: Mapped[str] = mapped_column(String(1024))
+    size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)

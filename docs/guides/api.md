@@ -34,6 +34,34 @@ curl -H "X-API-Key: $OPENDOC_API_KEY" \
      http://localhost:8000/healthz
 ```
 
+### Browser UI authentication
+
+The Next.js UI (`apps/web`) never holds the API key. When `OPENDOC_API_KEY`
+is set, the browser calls the same-origin proxy route
+`/api/proxy/*` (Next.js route handler at
+`apps/web/app/api/proxy/[...path]/route.ts`) instead of calling FastAPI
+cross-origin. That server-only handler:
+
+- forwards every HTTP method and the request body verbatim to the upstream;
+- injects `X-API-Key` from the **server-only** environment variable
+  `OPENDOC_API_KEY` (never a `NEXT_PUBLIC_*` variable, so the secret is
+  never present in the browser bundle);
+- targets `OPENDOC_API_UPSTREAM` (default `http://localhost:8000`; compose
+  sets it to `http://api:8000`).
+
+Wiring:
+
+| Variable | Scope | Meaning |
+|---|---|---|
+| `NEXT_PUBLIC_API_PROXY` | public (client flag) | When set (e.g. `/api/proxy`), `apps/web/lib/api.ts` resolves `API_BASE` to this same-origin prefix instead of `NEXT_PUBLIC_API_BASE`. Empty = direct mode. |
+| `OPENDOC_API_KEY` | server-only | Secret injected by the proxy route as `X-API-Key`. Root `.env` / server environment only. |
+| `OPENDOC_API_UPSTREAM` | server-only | FastAPI origin the proxy forwards to (default `http://localhost:8000`). |
+
+Note: `NEXT_PUBLIC_*` values are inlined at build time — set
+`NEXT_PUBLIC_API_PROXY` before `next build` (compose defaults it to
+`/api/proxy` for the web service). Direct mode (no proxy) remains the
+fallback for deployments that do not run the route handler.
+
 ---
 
 ## Endpoints
@@ -330,14 +358,10 @@ curl -X POST -H "X-Workspace: default" \
 
 ### `GET /api/v1/runs/{run_id}/events` (SSE, optional)
 
-Server-Sent Events stream for live run status. **Not mounted by default.**
-To enable, include the router in the app:
-
-```python
-from opendoc_ai.api.app import app
-from opendoc_ai.api.sse import router as sse_router
-app.include_router(sse_router)
-```
+Server-Sent Events stream for live run status. This endpoint is **mounted by
+default**: `app.py` includes `sse_router` whenever `opendoc_ai.api.sse`
+imports successfully (the same import-guard used for the metrics router;
+audit is separate middleware gated on `OPENDOC_AUDIT_ENABLED`).
 
 ```bash
 curl -N -H "X-Workspace: default" \

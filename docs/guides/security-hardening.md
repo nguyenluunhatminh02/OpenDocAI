@@ -132,6 +132,14 @@ Two modules, two scopes:
   `python/opendoc_ai/api/quota.py` keyed by workspace only, driven by
   `OPENDOC_RATE_LIMIT_RPM`. Both are available; the middleware in
   `ratelimit.py` is what the control plane uses by default.
+- **Single-instance limitation:** the limiter is in-process per worker —
+  `SlidingWindowRateLimiter` keeps an in-memory `_buckets` dict, the
+  `get_rate_limiter` factory is `@lru_cache`d process-wide, and
+  `quota.check_rate` uses a module-level dict. `OPENDOC_RATE_LIMIT_PER_MINUTE`
+  / `OPENDOC_RATE_LIMIT_RPM` are therefore enforced **per process**, so the
+  effective global limit multiplies by the number of processes/replicas. A
+  shared store (e.g. Redis) is required for multi-instance deployments and is
+  not implemented today.
 
 ### Per-workspace storage quota — `python/opendoc_ai/api/quota.py`
 

@@ -22,7 +22,7 @@ worker + Next.js review UI + Docker Compose.
 |---|---|---|
 | Upload validation | **Works** | Magic-byte check, size/page limits, SHA-256, decompression-bomb guard, password-protected PDFs rejected. |
 | Quarantine → validated | **Works** | Uploads land under `quarantine/{ws}/{upload_id}/`, are validated, then promoted to `validated/...`; invalid files are deleted. §13.2 server-side half. |
-| Two-step upload | **Works** | `POST /documents/upload-session` → `PUT /uploads/{id}` → `POST /uploads/{id}/complete` (in-process sessions, 15-min TTL). |
+| Two-step upload | **Works** | `POST /documents/upload-session` → `PUT /uploads/{id}` → `POST /uploads/{id}/complete` (DB-backed `upload_sessions` table, 15-min TTL; any API replica can serve PUT/complete). |
 | Presigned upload | **Opt-in** | `OPENDOC_PRESIGN_ENABLED=true` adds `presign_upload()` output to the session response (local = API-relative URL; S3 = real signed PUT). Off by default. |
 | Native PDF extraction | **Works** | PyMuPDF text layer → canonical elements with rotation-corrected bboxes. |
 | Per-page routing | **Works** | Native vs OCR/hybrid; detects invisible pre-baked OCR layers (Tr 3 / OCR fonts). |
@@ -44,15 +44,16 @@ worker + Next.js review UI + Docker Compose.
 | Sandboxed parsing | **Works** | Worker runs the pipeline via `run_with_limits` (RLIMIT memory/CPU, wall-clock timeout, hard kill). |
 | Storage | **Works** | Local filesystem default; S3-compatible store boto3-guarded. |
 | Database | **Works** | SQLite default; PostgreSQL verified with a live round-trip test (set `OPENDOC_TEST_PG_URL`). |
-| Auth | **Opt-in** | `OPENDOC_API_KEY` mounts `ApiKeyMiddleware` and enforces `X-API-Key`. |
+| Auth | **Conditional** | Enforced only when `OPENDOC_API_KEY` is set: `ApiKeyMiddleware` mounts and requires `X-API-Key`. When unset, the API is open (local/self-host mode). |
 | Rate limiting / quota | **Opt-in** | `OPENDOC_RATE_LIMIT_ENABLED=true` installs middleware + storage quota. Per-workspace helpers: `OPENDOC_RATE_LIMIT_RPM` (sliding 60s window → 429 `RATE_LIMITED`) and `OPENDOC_QUOTA_BYTES_PER_WORKSPACE` (upload path → 507 `STORAGE_QUOTA_EXCEEDED`). Both off by default (`None`). |
 | Idempotency | **Works** | `Idempotency-Key` on upload/reprocess: in-process cache + durable `IdempotencyStore` under `system/idempotency/` (`OPENDOC_IDEMPOTENCY_TTL_SECONDS`, default 24h). |
 | TLS helpers | **Opt-in** | `OPENDOC_TLS_CERTFILE` + `OPENDOC_TLS_KEYFILE` → `api/tls.build_ssl_kwargs()` / `app.ssl_kwargs()` for uvicorn; generate dev certs with `scripts/gen_dev_certs.py`. Plain `opendoc_ai.api.app:app` entrypoint unchanged. |
 | Queue (RabbitMQ) | **Opt-in** | `queue/rabbitmq.py` (pika, import-guarded). When `OPENDOC_RABBITMQ_URL` is set the worker prefers MQ consume and falls back to the DB claim path on any failure. Off by default (DB queue, ADR-002/006). |
-| At-rest encryption | **Opt-in** | `security/encrypt.py` AES-256-GCM when `OPENDOC_ENCRYPTION_KEY` is set; not yet wired into storage put/get. |
+| At-rest encryption | **Opt-in** | `security/encrypt.py` AES-256-GCM when `OPENDOC_ENCRYPTION_KEY` is set; `storage/factory.get_store()` wraps the store in `EncryptedObjectStore`, and both the API (`_store()`) and the worker use `get_store()`. |
 | Secrets | **Works** | `security/secrets.py`: `OPENDOC_SECRET_*` env or Docker `*_FILE` paths; `require_secret` / `redact`. No default secrets. |
 | Audit log | **On by default** | Identifiers only (never content); disable with `OPENDOC_AUDIT_ENABLED=false`. |
 | SSE live status | **Mounted** | `GET /api/v1/runs/{id}/events` streams `text/event-stream` until terminal. |
+| CORS | **On by default** | `CORSMiddleware` registered outermost (preflights skip API-key auth). Origins from `OPENDOC_CORS_ORIGINS` (comma-separated, default `http://localhost:3000`); exact match, no wildcards, credentials off. |
 | Structured logging | **Wired** | JSON lines, redaction of secret-looking fields, no raw document content. |
 | Worker metrics | **Works** | Counters + duration percentiles in-process; `workers/prometheus_export.py` renders Prometheus text (`opendoc_worker_*`, optional queue depth) for `/metrics`. |
 | CLI | **Works** | `opendoc parse / batch / validate / info`. |
@@ -85,7 +86,7 @@ modules exist under `eval/` but are not exposed via API yet.
    +--------------------------------------------------------------------+
    |                     FastAPI control plane                           |
    |  /documents · /runs/{id} · /export · /artifacts · /review · /events |
-   |  optional: API-key auth · rate limit · audit · metrics             |
+   |  optional: API-key auth · CORS · rate limit · audit · metrics      |
    +----------------+------------------------------+--------------------+
                     | SQLAlchemy                   | ObjectStore
                     v                              v
@@ -298,7 +299,8 @@ All settings are `OPENDOC_*` environment variables (see `.env.example`), read by
 | `OPENDOC_OCR_LANGUAGE` | `vie+eng` | OCR language hint |
 | `OPENDOC_RENDER_PAGE_IMAGES` | `false` | Persist rendered page PNGs as artifacts |
 | `OPENDOC_WORKER_MAX_ATTEMPTS` | `3` | Retry budget |
-| `OPENDOC_API_KEY` | unset | Enables `X-API-Key` auth when set |
+| `OPENDOC_API_KEY` | unset | Enables `X-API-Key` auth when set (conditional; open when unset) |
+| `OPENDOC_CORS_ORIGINS` | `http://localhost:3000` | Comma-separated exact-match origins for `CORSMiddleware` (no wildcards; credentials off) |
 | `OPENDOC_RATE_LIMIT_ENABLED` | `false` | Install rate-limit + quota middleware |
 | `OPENDOC_AUDIT_ENABLED` | `true` | Append-only audit of download/export/delete |
 | `OPENDOC_S3_*` | unset | Switch to S3-compatible storage (requires `boto3`) |
@@ -397,8 +399,8 @@ and is tested but does not fully meet the plan's wording.
 
 | Plan section | Capability | Status | Notes |
 |---|---|---|---|
-| §13.2 | Presigned POST → `complete-upload` two-step client protocol | **Partial** | Two-step flow works end-to-end. `OPENDOC_PRESIGN_ENABLED=true` attaches `presign_upload()` output (S3 = real signed PUT; local = API-relative URL still via API). Sessions remain in-process (15-min TTL). |
-| §13.4 | Idempotency key | **Works** | `Idempotency-Key` on upload/reprocess backed by durable `IdempotencyStore` (object store, TTL `OPENDOC_IDEMPOTENCY_TTL_SECONDS`) plus in-process cache. |
+| §13.2 | Presigned POST → `complete-upload` two-step client protocol | **Partial** | Two-step flow works end-to-end. `OPENDOC_PRESIGN_ENABLED=true` attaches `presign_upload()` output (S3 = real signed PUT; local = API-relative URL still via API). Sessions are DB-backed (`upload_sessions` table, 15-min TTL) so any API replica can serve PUT/complete. |
+| §13.4 | Idempotency key | **Partial** | `Idempotency-Key` on upload/reprocess backed by durable `IdempotencyStore` (object store, TTL `OPENDOC_IDEMPOTENCY_TTL_SECONDS`) plus an in-process cache. Reservation is atomic only within one process (GIL `setdefault`); concurrent same-key requests across API replicas are not coordinated. |
 | §12.1 | `artifact_type` DB enum | **Partial** | `CheckConstraint` over the 9 plan values; stored as `String(64)`. |
 | §12.2 | `rebuild-index` command | **Not applicable** | Derived index tables are deliberately omitted (ADR); the canonical artifact is the source of truth. |
 | §7.2/§10 | Hybrid routing merge | **Works** | Native spans kept; OCR added only in uncovered regions, IoU + NFC-text dedup. |
@@ -408,13 +410,19 @@ and is tested but does not fully meet the plan's wording.
 | §15.4 | Golden dataset with boxes/reading order/tables | **Partial** | 10 synthetic samples with ground-truth text/fields; no bbox/order/table annotations. |
 | §16.2 | Public dataset integration (FUNSD/SROIE/…) | **Partial** | CORD + SROIE 20-row reference subsets downloaded (licenses in `THIRD_PARTY_DATASETS.md`); FUNSD/DocVQA/etc. not present. |
 | §17.3 | seccomp / no-network / read-only rootfs for parsers | **Partial** | RLIMIT memory/CPU/wall-clock + hard kill + poison detection implemented; seccomp/network isolation is a deployment concern not enforced by code. |
-| §17.6 | TLS, encryption at rest, secret manager | **Partial** | TLS helpers (`api/tls.py`, `scripts/gen_dev_certs.py`) and AES-GCM `security/encrypt.py` + `security/secrets.py` exist and are tested; storage put/get does **not** call encrypt yet; TLS not enabled unless `OPENDOC_TLS_*` set. |
+| §17.2 | Rate limit / quota | **Partial** | Middleware + helpers wired (`OPENDOC_RATE_LIMIT_*`, `OPENDOC_QUOTA_BYTES_PER_WORKSPACE`), but limit state is in-process per replica — a shared store (e.g. Redis) for a distributed/global limit is not implemented. |
+| §17.4 | Soft-delete → physical object GC | **Missing** | `DELETE /documents/{id}` sets `deleted_at` only; original PDFs and run artifacts are intentionally retained until a follow-up retention/GC job lands. |
+| §17.6 | TLS, encryption at rest, secret manager | **Partial** | TLS helpers (`api/tls.py`, `scripts/gen_dev_certs.py`) and AES-GCM `security/encrypt.py` + `security/secrets.py` exist and are tested; when `OPENDOC_ENCRYPTION_KEY` is set, `storage/factory.get_store()` wraps the store in `EncryptedObjectStore` so put/get are encrypted (API and worker both use `get_store()`); TLS not enabled unless `OPENDOC_TLS_*` set. |
 | §19.2 | Prometheus-style `/metrics` endpoint | **Works** | `/metrics` mounted (Prometheus text format) + `MetricsMiddleware` records per-method request counts/latency; worker job counters and queue depth gauges exposed. |
 | §19.3 | Distributed tracing wired | **Partial** | `start_span`/`span_context` wired with a no-op fallback; spans are emitted only when OpenTelemetry is installed and a tracer is configured. |
 | §20 | RabbitMQ queue | **Partial** | `queue/rabbitmq.py` + worker prefer-consume/fallback wired when `OPENDOC_RABBITMQ_URL` set (ADR-006). Default remains DB queue; API does not yet publish job envelopes to MQ. |
 | §21 | NestJS control plane | **Replaced** | Python-first per §26.2; FastAPI control plane documented in ADRs. |
 | §25 | Release tags, CHANGELOG | **Missing** | Version `0.1.0` in `pyproject.toml`; no tags yet. |
 | — | Real scanned-document accuracy | **Partial** | Synthetic degraded scans measured (`benchmarks/reports/ocr-vi-scan-*.md`); physical scanner captures and multi-column layouts still untested. |
+| — | Full BFF auth (user sessions on the Next.js proxy) | **Missing** | `/api/proxy/[...path]` injects the server-side `OPENDOC_API_KEY` so the browser never holds the secret, but there is no end-user login/session layer on the BFF itself. |
+| — | Distributed rate limiting | **Missing** | See §17.2 — limiter buckets live in process memory; multi-replica effective limits multiply by replica count. |
+| — | Idempotency concurrency across replicas | **Partial** | See §13.4 — in-process reservation is single-process only; durable `IdempotencyStore` has no cross-process compare-and-swap. |
+| — | Physical object deletion after soft-delete | **Missing** | See §17.4 — storage objects retained until a retention/GC job is implemented. |
 
 ---
 

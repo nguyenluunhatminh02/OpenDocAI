@@ -47,7 +47,8 @@ COPY pyproject.toml ./
 COPY python ./python
 
 # Install the project plus runtime deps that opendoc_ai.config (pydantic-settings)
-# and opendoc_ai.db (sqlalchemy) need but that are not yet in pyproject.toml.
+# and opendoc_ai.db (sqlalchemy) need; both are declared in pyproject.toml and
+# are also named explicitly here so the worker image build states them outright.
 RUN pip install --no-cache-dir . pydantic-settings sqlalchemy
 
 # Optional extra dependencies (e.g., OCR engines like paddlepaddle paddleocr).

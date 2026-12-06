@@ -1,7 +1,10 @@
 """FastAPI control plane (Master Plan §13).
 
-Endpoints are workspace-scoped via the ``X-Workspace`` header (default: default).
-Auth is enforced when ``OPENDOC_API_KEY`` is set; otherwise the API is open.
+Endpoints are workspace-scoped via the authenticated principal's workspace
+(authz.require_authorization). When ``OPENDOC_API_KEY`` is set the workspace
+comes from the ``X-API-Key`` → ``OPENDOC_API_KEYS`` binding; the client
+supplied ``X-Workspace`` header is only honoured when auth is disabled
+(local / self-host mode).
 """
 
 from __future__ import annotations
@@ -15,13 +18,15 @@ from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from opendoc_ai.api.authz import Principal, require_authorization
 from opendoc_ai.config import get_settings
 from opendoc_ai.db import get_session, init_db
-from opendoc_ai.db.models import Document, DocumentVersion, ProcessingRun
+from opendoc_ai.db.models import Document, DocumentVersion, ProcessingRun, UploadSession
 from opendoc_ai.db.repository import (
     add_review_event,
     artifacts_for_run,
@@ -97,6 +102,29 @@ except Exception:  # pragma: no cover - tracing module always imports
 _IDEMPOTENCY_CACHE: dict[str, dict] = {}
 
 
+# ---------------------------------------------------------------------------
+# Authorization dependencies (Master Plan §17.4).
+#
+# Workspace/role are resolved from the authenticated principal via
+# authz.require_authorization — never from the client-supplied X-Workspace
+# header when OPENDOC_API_KEY is set.  The header remains honoured only in
+# dev/no-auth mode (OPENDOC_API_KEY unset), which resolve_workspace()
+# handles.  One helper per action keeps the mapping explicit per route.
+# ---------------------------------------------------------------------------
+
+
+def _require_documents_read(request: Request) -> Principal:
+    return require_authorization(request, "documents:read")
+
+
+def _require_documents_write(request: Request) -> Principal:
+    return require_authorization(request, "documents:write")
+
+
+def _require_review_write(request: Request) -> Principal:
+    return require_authorization(request, "review:write")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
@@ -144,6 +172,19 @@ if _AUDIT_MIDDLEWARE is not None and os.environ.get("OPENDOC_AUDIT_ENABLED", "tr
     except Exception:
         pass
 
+# CORS must be registered LAST so it is the OUTERMOST middleware in
+# Starlette's stack: preflight OPTIONS never carries X-API-Key, so if CORS
+# ran inside ApiKey/rate-limit those preflights would 401. Origins come
+# from settings (never "*"); credentials stay off (browser uses headers,
+# not cookies).
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_settings().cors_origin_list(),
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+    allow_headers=["X-Workspace", "X-API-Key", "Idempotency-Key", "Authorization", "Content-Type"],
+)
+
 
 def _store():
     """Return the configured object store (local/S3, optionally encrypted)."""
@@ -162,8 +203,33 @@ def _idempotency_store() -> "IdempotencyStore | None":
         return None
 
 
+def _idem_scope(workspace: str, request: Request, client_key: str) -> str:
+    """Compose a cache key scoped to workspace + method + path + client key.
+
+    The raw ``Idempotency-Key`` header alone would let one key replay a
+    response across workspaces and across endpoints (upload vs reprocess);
+    scoping here also scopes the durable store, which only hashes whatever
+    key string it receives.
+    """
+    return f"{workspace}|{request.method}|{request.url.path}|{client_key}"
+
+
+def _idem_ttl() -> float:
+    return float(get_settings().idempotency_ttl_seconds)
+
+
+def _idem_drop_expired(key: str) -> None:
+    """Pop ``key`` from the in-process cache when its lease has expired."""
+    entry = _IDEMPOTENCY_CACHE.get(key)
+    if entry is None:
+        return
+    expires_at = entry.get("expires_at")
+    if not isinstance(expires_at, (int, float)) or expires_at <= time.time():
+        _IDEMPOTENCY_CACHE.pop(key, None)
+
+
 def _idem_get(key: str) -> dict | None:
-    """Look up an Idempotency-Key: durable store first, then in-process cache."""
+    """Look up a completed idempotent payload: durable store first, then cache."""
     if not key:
         return None
     store = _idempotency_store()
@@ -172,24 +238,84 @@ def _idem_get(key: str) -> dict | None:
             cached = store.get(key)
             if cached is not None:
                 # Warm the process-local cache so subsequent hits are cheap.
-                _IDEMPOTENCY_CACHE[key] = cached
+                _IDEMPOTENCY_CACHE[key] = {
+                    "payload": cached,
+                    "expires_at": time.time() + _idem_ttl(),
+                }
                 return cached
         except Exception:
             pass
-    return _IDEMPOTENCY_CACHE.get(key)
+    _idem_drop_expired(key)
+    entry = _IDEMPOTENCY_CACHE.get(key)
+    if entry is None:
+        return None
+    payload = entry.get("payload")
+    return payload if isinstance(payload, dict) else None
 
 
 def _idem_put(key: str, payload: dict) -> None:
     """Persist an idempotent response (in-process always; durable when possible)."""
     if not key:
         return
-    _IDEMPOTENCY_CACHE[key] = payload
+    _IDEMPOTENCY_CACHE[key] = {
+        "payload": payload,
+        "expires_at": time.time() + _idem_ttl(),
+    }
     store = _idempotency_store()
     if store is not None:
         try:
             store.put(key, payload)
         except Exception:
             pass
+
+
+def _idem_begin(key: str) -> tuple[str, dict | None]:
+    """Atomically reserve ``key`` for this request.
+
+    Returns one of:
+      * ``("hit", payload)``    — a completed response already exists;
+      * ``("busy", None)``      — another in-flight request holds the reservation;
+      * ``("reserved", None)``  — caller owns the reservation and must either
+        ``_idem_put`` the result or ``_idem_release`` on failure.
+    """
+    if not key:
+        return "reserved", None
+    cached = _idem_get(key)
+    if cached is not None:
+        return "hit", cached
+    marker = {"in_progress": True, "expires_at": time.time() + _idem_ttl()}
+    # setdefault is atomic under the GIL: the first caller inserts its marker
+    # and sees it back (identity compare); a concurrent duplicate sees the
+    # existing entry instead.
+    existing = _IDEMPOTENCY_CACHE.setdefault(key, marker)
+    if existing is marker:
+        return "reserved", None
+    # Lost the race. An expired leftover is dropped and we retry once; a live
+    # in-progress marker means busy, a completed payload means hit.
+    expires_at = existing.get("expires_at")
+    if not isinstance(expires_at, (int, float)) or expires_at <= time.time():
+        _IDEMPOTENCY_CACHE.pop(key, None)
+        marker = {"in_progress": True, "expires_at": time.time() + _idem_ttl()}
+        existing = _IDEMPOTENCY_CACHE.setdefault(key, marker)
+        if existing is marker:
+            return "reserved", None
+    payload = existing.get("payload")
+    if isinstance(payload, dict):
+        return "hit", payload
+    return "busy", None
+
+
+def _idem_release(key: str) -> None:
+    """Drop an in-progress reservation on an early-return/failure path.
+
+    Only removes the entry when it is still an in-progress marker so a
+    concurrent completion payload is never discarded.
+    """
+    if not key:
+        return
+    entry = _IDEMPOTENCY_CACHE.get(key)
+    if entry is not None and entry.get("in_progress") is True:
+        _IDEMPOTENCY_CACHE.pop(key, None)
 
 
 def _check_workspace_rate(workspace: str, request_id: str) -> JSONResponse | None:
@@ -257,6 +383,36 @@ def _error(status: int, code: str, message: str, request_id: str, details: dict 
         status_code=status,
         content={"code": code, "message": message, "request_id": request_id, "details": details or {}},
     )
+
+
+def _content_length_too_large(request: Request, max_bytes: int) -> bool:
+    """True when the declared ``Content-Length`` already exceeds ``max_bytes``.
+
+    Absent or non-numeric ``Content-Length`` (e.g. chunked bodies) returns
+    False so the caller falls through to a bounded streaming read. Mirrors
+    ``api.ratelimit._incoming_bytes``. Multipart framing counts toward the
+    declared length, so a file exactly at the limit may be rejected early —
+    accepted as the cost of never buffering an oversized body.
+    """
+    raw = (request.headers.get("content-length") or "").strip()
+    if not raw.isdigit():
+        return False
+    return int(raw) > max_bytes
+
+
+async def _read_body_capped(request: Request, max_bytes: int) -> bytes | None:
+    """Stream the request body, aborting as soon as ``max_bytes`` is exceeded.
+
+    Returns ``None`` when the running total crosses the limit (caller must
+    answer 413) — never accumulates more than ``max_bytes`` plus the chunk
+    that crossed it. Returns the full body (``len <= max_bytes``) otherwise.
+    """
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > max_bytes:
+            return None
+    return bytes(data)
 
 
 @app.exception_handler(HTTPException)
@@ -339,21 +495,50 @@ def healthz() -> dict:
 async def upload_document(
     request: Request,
     file: UploadFile,
-    workspace: str = Header(default="default", alias="X-Workspace"),
+    principal: Principal = Depends(_require_documents_write),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
+    workspace = principal.workspace
     settings = get_settings()
-    data = await file.read()
     request_id = _request_id(request)
 
-    if idempotency_key:
-        cached = _idem_get(idempotency_key)
-        if cached is not None:
-            return JSONResponse(status_code=202, content=cached)
+    idem_key = _idem_scope(workspace, request, idempotency_key) if idempotency_key else ""
+    if idem_key:
+        status, payload = _idem_begin(idem_key)
+        if status == "hit":
+            return JSONResponse(status_code=202, content=payload)
+        if status == "busy":
+            return _error(
+                409,
+                "idempotency_in_progress",
+                "a request with this Idempotency-Key is already running",
+                request_id,
+            )
 
     rate_err = _check_workspace_rate(workspace, _request_id(request))
     if rate_err is not None:
+        if idem_key:
+            _idem_release(idem_key)
         return rate_err
+
+    # Reject on the declared Content-Length before reading the body; multipart
+    # framing counts toward it, so a file exactly at the limit may be rejected
+    # early (accepted cost of never buffering an oversized upload).
+    if _content_length_too_large(request, settings.max_upload_bytes):
+        if idem_key:
+            _idem_release(idem_key)
+        return _error(413, "FILE_TOO_LARGE", "File exceeds the upload limit.", request_id)
+
+    # Chunked read with a running counter: abort the moment we cross the limit
+    # so an oversized file is never accumulated in RAM nor written to store.
+    data = bytearray()
+    while chunk := await file.read(1024 * 1024):
+        data.extend(chunk)
+        if len(data) > settings.max_upload_bytes:
+            if idem_key:
+                _idem_release(idem_key)
+            return _error(413, "FILE_TOO_LARGE", "File exceeds the upload limit.", request_id)
+    data = bytes(data)
 
     store = _store()
     doc_id = f"doc_{uuid.uuid4().hex[:16]}"
@@ -366,6 +551,14 @@ async def upload_document(
 
     quarantine_key = generate_internal_key(workspace, upload_id, file.filename or "upload")
     store.put(quarantine_key, data, content_type=file.content_type or "application/octet-stream")
+
+    # Check quota BEFORE promote to avoid orphaning objects in validated/ on 507.
+    with get_session() as session:
+        quota_err = _enforce_upload_quota(session, workspace, len(data), request_id)
+        if quota_err is not None:
+            if idem_key:
+                _idem_release(idem_key)
+            return quota_err
 
     try:
         promoted = promote_from_quarantine(
@@ -380,6 +573,8 @@ async def upload_document(
             max_pages=settings.max_pages,
         )
     except ValidationError as exc:
+        if idem_key:
+            _idem_release(idem_key)
         status = {
             "FILE_TOO_LARGE": 413,
             "UNSUPPORTED_FORMAT": 415,
@@ -390,45 +585,56 @@ async def upload_document(
         }.get(exc.code, 422)
         return _error(status, exc.code, exc.message, request_id)
     except QuarantineError as exc:
+        if idem_key:
+            _idem_release(idem_key)
         return _error(422, exc.code, exc.message, request_id)
 
     source_key = promoted.validated_key
 
-    with get_session() as session:
-        quota_err = _enforce_upload_quota(session, workspace, promoted.size_bytes, request_id)
-        if quota_err is not None:
-            return quota_err
-        ws = ensure_workspace(session, workspace)
-        document = Document(
-            id=doc_id,
-            workspace_id=ws.id,
-            display_name=file.filename or "upload",
-            mime_type=promoted.mime_type,
-            file_size_bytes=promoted.size_bytes,
-            sha256=promoted.sha256,
-            status="processing",
-        )
-        session.add(document)
-        version = DocumentVersion(
-            id=dv_id,
-            document_id=doc_id,
-            version_number=1,
-            source_object_key=source_key,
-            sha256=promoted.sha256,
-            page_count=promoted.page_count,
-        )
-        session.add(version)
-        run = ProcessingRun(
-            id=run_id,
-            document_version_id=dv_id,
-            workspace_id=ws.id,
-            pipeline_profile=settings.default_pipeline_profile,
-            engine_name="pipeline",
-            engine_version="0.1.0",
-            status="queued",
-            total_pages=promoted.page_count,
-        )
-        session.add(run)
+    try:
+        with get_session() as session:
+            ws = ensure_workspace(session, workspace)
+            document = Document(
+                id=doc_id,
+                workspace_id=ws.id,
+                display_name=file.filename or "upload",
+                mime_type=promoted.mime_type,
+                file_size_bytes=promoted.size_bytes,
+                sha256=promoted.sha256,
+                status="processing",
+            )
+            session.add(document)
+            version = DocumentVersion(
+                id=dv_id,
+                document_id=doc_id,
+                version_number=1,
+                source_object_key=source_key,
+                sha256=promoted.sha256,
+                page_count=promoted.page_count,
+            )
+            session.add(version)
+            run = ProcessingRun(
+                id=run_id,
+                document_version_id=dv_id,
+                workspace_id=ws.id,
+                pipeline_profile=settings.default_pipeline_profile,
+                engine_name="pipeline",
+                engine_version="0.1.0",
+                status="queued",
+                total_pages=promoted.page_count,
+            )
+            session.add(run)
+    except Exception:
+        # Compensation: promote already moved the object to validated/; if the
+        # DB insert/commit fails, delete the promoted object so it is not
+        # orphaned with no Document row (best-effort, swallow secondary errors).
+        try:
+            store.delete(promoted.validated_key)
+        except Exception:  # noqa: BLE001 - best effort cleanup
+            pass
+        if idem_key:
+            _idem_release(idem_key)
+        raise
 
     result = {
         "processing_run_id": run_id,
@@ -436,8 +642,8 @@ async def upload_document(
         "status": "queued",
         "status_url": f"/api/v1/runs/{run_id}",
     }
-    if idempotency_key:
-        _idem_put(idempotency_key, result)
+    if idem_key:
+        _idem_put(idem_key, result)
     return result
 
 
@@ -447,25 +653,47 @@ async def upload_document(
 # The one-shot POST /documents above remains for simple clients. This path
 # separates "reserve a quarantine key" from "send the bytes" from "validate and
 # enqueue", which is what a real presigned-POST flow needs (the bytes never
-# pass through the API process in production). Sessions are kept in-process
-# for the MVP; a production deployment would store them in the DB.
+# pass through the API process in production). Sessions live in the DB
+# (upload_sessions table) so any API replica can serve PUT/complete for a
+# session created on another process.
 # ---------------------------------------------------------------------------
 
-_UPLOAD_SESSIONS: dict[str, dict] = {}
 _UPLOAD_SESSION_TTL_SECONDS = 900.0
 
 
-def _prune_upload_sessions() -> None:
-    now = time.time()
-    for key in [k for k, v in _UPLOAD_SESSIONS.items() if v["expires_at"] <= now]:
-        _UPLOAD_SESSIONS.pop(key, None)
+def _as_utc(dt: datetime) -> datetime:
+    """SQLite returns naive datetimes even for DateTime(timezone=True)."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def _load_upload_session(upload_id: str, workspace: str) -> UploadSession | None:
+    """Fetch a session by id, scoped to ``workspace``; prune if expired."""
+    with get_session() as session:
+        row = session.get(UploadSession, upload_id)
+        if row is None or row.workspace_id != workspace:
+            return None
+        if _as_utc(row.expires_at) <= datetime.now(timezone.utc):
+            session.delete(row)
+            return None
+        session.expunge(row)  # detached copy; caller only reads scalars
+        return row
+
+
+def _delete_upload_session(upload_id: str) -> None:
+    with get_session() as session:
+        row = session.get(UploadSession, upload_id)
+        if row is not None:
+            session.delete(row)
 
 
 @app.post("/api/v1/documents/upload-session", status_code=201)
 async def create_upload_session(
     request: Request,
-    workspace: str = Header(default="default", alias="X-Workspace"),
+    principal: Principal = Depends(_require_documents_write),
 ):
+    workspace = principal.workspace
     body = await request.json()
     filename = str(body.get("filename") or "upload")
     content_type = body.get("content_type")
@@ -475,21 +703,24 @@ async def create_upload_session(
     if rate_err is not None:
         return rate_err
 
-    _prune_upload_sessions()
     upload_id = f"upl_{uuid.uuid4().hex[:16]}"
     from opendoc_ai.storage.quarantine import generate_internal_key
 
     quarantine_key = generate_internal_key(workspace, upload_id, filename)
     expires_at = time.time() + _UPLOAD_SESSION_TTL_SECONDS
-    _UPLOAD_SESSIONS[upload_id] = {
-        "workspace": workspace,
-        "filename": filename,
-        "content_type": content_type,
-        "quarantine_key": quarantine_key,
-        "expires_at": expires_at,
-        "size_bytes": None,
-        "sha256": None,
-    }
+    with get_session() as session:
+        session.add(
+            UploadSession(
+                id=upload_id,
+                workspace_id=workspace,
+                filename=filename,
+                content_type=content_type,
+                quarantine_key=quarantine_key,
+                size_bytes=None,
+                sha256=None,
+                expires_at=datetime.fromtimestamp(expires_at, timezone.utc),
+            )
+        )
     response = {
         "upload_id": upload_id,
         "upload_url": f"/api/v1/uploads/{upload_id}",
@@ -529,35 +760,44 @@ async def create_upload_session(
 async def put_upload_bytes(
     upload_id: str,
     request: Request,
-    workspace: str = Header(default="default", alias="X-Workspace"),
+    principal: Principal = Depends(_require_documents_write),
 ):
+    workspace = principal.workspace
     rate_err = _check_workspace_rate(workspace, _request_id(request))
     if rate_err is not None:
         return rate_err
 
-    _prune_upload_sessions()
-    session_info = _UPLOAD_SESSIONS.get(upload_id)
-    if session_info is None or session_info["workspace"] != workspace:
+    session_row = _load_upload_session(upload_id, workspace)
+    if session_row is None:
         raise HTTPException(status_code=404, detail="upload_session_not_found")
 
     settings = get_settings()
-    data = await request.body()
-    if len(data) > settings.max_upload_bytes:
+    if _content_length_too_large(request, settings.max_upload_bytes):
+        return _error(413, "FILE_TOO_LARGE", "File exceeds the upload limit.", _request_id(request))
+
+    # Streaming read with a running counter: bounded even for chunked bodies
+    # (no usable Content-Length); aborts as soon as the limit is crossed.
+    data = await _read_body_capped(request, settings.max_upload_bytes)
+    if data is None:
         return _error(413, "FILE_TOO_LARGE", "File exceeds the upload limit.", _request_id(request))
 
     import hashlib
 
     _store().put(
-        session_info["quarantine_key"],
+        session_row.quarantine_key,
         data,
-        content_type=session_info["content_type"] or "application/octet-stream",
+        content_type=session_row.content_type or "application/octet-stream",
     )
-    session_info["size_bytes"] = len(data)
-    session_info["sha256"] = hashlib.sha256(data).hexdigest()
+    sha256 = hashlib.sha256(data).hexdigest()
+    with get_session() as session:
+        row = session.get(UploadSession, upload_id)
+        if row is not None:
+            row.size_bytes = len(data)
+            row.sha256 = sha256
     return {
         "upload_id": upload_id,
         "size_bytes": len(data),
-        "sha256": session_info["sha256"],
+        "sha256": sha256,
         "status": "uploaded",
     }
 
@@ -566,18 +806,38 @@ async def put_upload_bytes(
 def complete_upload(
     upload_id: str,
     request: Request,
-    workspace: str = Header(default="default", alias="X-Workspace"),
+    principal: Principal = Depends(_require_documents_write),
 ):
+    workspace = principal.workspace
     settings = get_settings()
     rate_err = _check_workspace_rate(workspace, _request_id(request))
     if rate_err is not None:
         return rate_err
-    _prune_upload_sessions()
-    session_info = _UPLOAD_SESSIONS.get(upload_id)
-    if session_info is None or session_info["workspace"] != workspace:
+    session_row = _load_upload_session(upload_id, workspace)
+    if session_row is None:
         raise HTTPException(status_code=404, detail="upload_session_not_found")
-    if session_info["size_bytes"] is None:
+    # size_bytes is set by put_upload_bytes (API-relative flow). In the
+    # presigned flow the client PUTs directly to storage, so it stays None —
+    # accept that path when the object is already present; still 409 otherwise.
+    if session_row.size_bytes is None and not _store().exists(
+        session_row.quarantine_key
+    ):
         raise HTTPException(status_code=409, detail="upload_bytes_missing")
+
+    # Check quota BEFORE promote so a 507 cannot orphan an object in validated/.
+    # Size is already known from put_upload_bytes (session_row.size_bytes).
+    # When size_bytes is None (presigned direct-to-S3) skip the pre-check and
+    # fall back to promoted.size_bytes after promote (with compensation below).
+    incoming_bytes = (
+        int(session_row.size_bytes) if session_row.size_bytes is not None else None
+    )
+    if incoming_bytes is not None:
+        with get_session() as session:
+            quota_err = _enforce_upload_quota(
+                session, workspace, incoming_bytes, _request_id(request)
+            )
+            if quota_err is not None:
+                return quota_err
 
     from opendoc_ai.storage.quarantine import QuarantineError, promote_from_quarantine
 
@@ -588,12 +848,12 @@ def complete_upload(
     try:
         promoted = promote_from_quarantine(
             _store(),
-            session_info["quarantine_key"],
+            session_row.quarantine_key,
             workspace_id=workspace,
             document_id=doc_id,
             document_version_id=dv_id,
-            filename=session_info["filename"],
-            declared_mime=session_info["content_type"],
+            filename=session_row.filename,
+            declared_mime=session_row.content_type,
             max_bytes=settings.max_upload_bytes,
             max_pages=settings.max_pages,
         )
@@ -609,48 +869,70 @@ def complete_upload(
     except QuarantineError as exc:
         return _error(422, exc.code, exc.message, _request_id(request))
 
-    with get_session() as session:
-        quota_err = _enforce_upload_quota(
-            session, workspace, int(session_info["size_bytes"] or 0), _request_id(request)
-        )
-        if quota_err is not None:
-            return quota_err
-        ws = ensure_workspace(session, workspace)
-        session.add(
-            Document(
-                id=doc_id,
-                workspace_id=ws.id,
-                display_name=session_info["filename"],
-                mime_type=promoted.mime_type,
-                file_size_bytes=promoted.size_bytes,
-                sha256=promoted.sha256,
-                status="processing",
+    try:
+        with get_session() as session:
+            # Fallback for presigned flow (size_bytes None): use promoted.size_bytes
+            # (actual bytes at promote time). On quota failure here the object is
+            # already promoted — delete it before returning the 507.
+            if incoming_bytes is None:
+                quota_err = _enforce_upload_quota(
+                    session, workspace, int(promoted.size_bytes), _request_id(request)
+                )
+                if quota_err is not None:
+                    try:
+                        _store().delete(promoted.validated_key)
+                    except Exception:  # noqa: BLE001 - best effort cleanup
+                        pass
+                    return quota_err
+            ws = ensure_workspace(session, workspace)
+            session.add(
+                Document(
+                    id=doc_id,
+                    workspace_id=ws.id,
+                    display_name=session_row.filename,
+                    mime_type=promoted.mime_type,
+                    file_size_bytes=promoted.size_bytes,
+                    sha256=promoted.sha256,
+                    status="processing",
+                )
             )
-        )
-        session.add(
-            DocumentVersion(
-                id=dv_id,
-                document_id=doc_id,
-                version_number=1,
-                source_object_key=promoted.validated_key,
-                sha256=promoted.sha256,
-                page_count=promoted.page_count,
+            session.add(
+                DocumentVersion(
+                    id=dv_id,
+                    document_id=doc_id,
+                    version_number=1,
+                    source_object_key=promoted.validated_key,
+                    sha256=promoted.sha256,
+                    page_count=promoted.page_count,
+                )
             )
-        )
-        session.add(
-            ProcessingRun(
-                id=run_id,
-                document_version_id=dv_id,
-                workspace_id=ws.id,
-                pipeline_profile=settings.default_pipeline_profile,
-                engine_name="pipeline",
-                engine_version="0.1.0",
-                status="queued",
-                total_pages=promoted.page_count,
+            session.add(
+                ProcessingRun(
+                    id=run_id,
+                    document_version_id=dv_id,
+                    workspace_id=ws.id,
+                    pipeline_profile=settings.default_pipeline_profile,
+                    engine_name="pipeline",
+                    engine_version="0.1.0",
+                    status="queued",
+                    total_pages=promoted.page_count,
+                )
             )
-        )
+            # Consume + delete in one transaction: a second complete then 404s
+            # (same behavior as the old in-process pop).
+            row = session.get(UploadSession, upload_id)
+            if row is not None:
+                session.delete(row)
+    except Exception:
+        # Compensation: promote already moved the object to validated/; if the
+        # DB insert/commit fails, delete the promoted object so it is not
+        # orphaned with no Document row (best-effort, swallow secondary errors).
+        try:
+            _store().delete(promoted.validated_key)
+        except Exception:  # noqa: BLE001 - best effort cleanup
+            pass
+        raise
 
-    _UPLOAD_SESSIONS.pop(upload_id, None)
     return {
         "processing_run_id": run_id,
         "document_id": doc_id,
@@ -661,10 +943,11 @@ def complete_upload(
 
 @app.get("/api/v1/documents")
 def get_documents(
-    workspace: str = Header(default="default", alias="X-Workspace"),
+    principal: Principal = Depends(_require_documents_read),
     limit: int = Query(default=50, le=200),
     offset: int = Query(default=0, ge=0),
 ):
+    workspace = principal.workspace
     with get_session() as session:
         ws = ensure_workspace(session, workspace)
         docs = list_documents(session, ws.id, limit=limit, offset=offset)
@@ -693,8 +976,9 @@ def get_documents(
 @app.get("/api/v1/documents/{document_id}")
 def get_document_detail(
     document_id: str,
-    workspace: str = Header(default="default", alias="X-Workspace"),
+    principal: Principal = Depends(_require_documents_read),
 ):
+    workspace = principal.workspace
     with get_session() as session:
         ws = ensure_workspace(session, workspace)
         doc = get_document(session, document_id, ws.id)
@@ -714,13 +998,19 @@ def get_document_detail(
 @app.delete("/api/v1/documents/{document_id}", status_code=200)
 def delete_document(
     document_id: str,
-    workspace: str = Header(default="default", alias="X-Workspace"),
+    principal: Principal = Depends(_require_documents_write),
 ):
+    workspace = principal.workspace
     with get_session() as session:
         ws = ensure_workspace(session, workspace)
         doc = get_document(session, document_id, ws.id)
         if doc is None:
             raise HTTPException(status_code=404, detail="document_not_found")
+        # Soft delete only: storage objects (original PDF, run artifacts) are
+        # intentionally retained. Physical deletion is deferred to a follow-up
+        # retention/GC job (candidates: quarantine.py / idempotency_store.py
+        # already call store.delete; a periodic job can sweep
+        # Document.deleted_at < now - N days).
         doc.deleted_at = datetime.now(timezone.utc)
         doc.status = "deleted"
         session.flush()
@@ -734,8 +1024,9 @@ def delete_document(
 @app.get("/api/v1/documents/{document_id}/runs")
 def list_document_runs(
     document_id: str,
-    workspace: str = Header(default="default", alias="X-Workspace"),
+    principal: Principal = Depends(_require_documents_read),
 ):
+    workspace = principal.workspace
     with get_session() as session:
         ws = ensure_workspace(session, workspace)
         doc = get_document(session, document_id, ws.id)
@@ -760,8 +1051,9 @@ def list_document_runs(
 def run_page(
     run_id: str,
     page_number: int,
-    workspace: str = Header(default="default", alias="X-Workspace"),
+    principal: Principal = Depends(_require_documents_read),
 ):
+    workspace = principal.workspace
     with get_session() as session:
         ws = ensure_workspace(session, workspace)
         run = get_run(session, run_id, ws.id)
@@ -786,13 +1078,15 @@ def run_page(
 def run_page_image(
     run_id: str,
     page_number: int,
-    workspace: str = Header(default="default", alias="X-Workspace"),
+    principal: Principal = Depends(_require_documents_read),
 ):
     """Serve the rendered PNG for a page (artifact ``page_image_pNNNN``).
 
-    Workspace-scoped: the run must belong to ``X-Workspace``. Returns 404 when
-    the page image artifact is missing (never rendered, or wrong page).
+    Workspace-scoped: the run must belong to the principal's workspace.
+    Returns 404 when the page image artifact is missing (never rendered,
+    or wrong page).
     """
+    workspace = principal.workspace
     with get_session() as session:
         ws = ensure_workspace(session, workspace)
         run = get_run(session, run_id, ws.id)
@@ -814,17 +1108,28 @@ def run_page_image(
 async def reprocess(
     document_id: str,
     request: Request,
-    workspace: str = Header(default="default", alias="X-Workspace"),
+    principal: Principal = Depends(_require_documents_write),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     pipeline_profile: str | None = None,
 ):
-    if idempotency_key:
-        cached = _idem_get(idempotency_key)
-        if cached is not None:
-            return JSONResponse(status_code=202, content=cached)
+    workspace = principal.workspace
+    idem_key = _idem_scope(workspace, request, idempotency_key) if idempotency_key else ""
+    if idem_key:
+        status, payload = _idem_begin(idem_key)
+        if status == "hit":
+            return JSONResponse(status_code=202, content=payload)
+        if status == "busy":
+            return _error(
+                409,
+                "idempotency_in_progress",
+                "a request with this Idempotency-Key is already running",
+                _request_id(request),
+            )
 
     rate_err = _check_workspace_rate(workspace, _request_id(request))
     if rate_err is not None:
+        if idem_key:
+            _idem_release(idem_key)
         return rate_err
 
     # FR-008: optional JSON body with per-run pipeline overrides.
@@ -851,39 +1156,47 @@ async def reprocess(
     # worker can replay the exact configuration for this run.
     config = dict(options)
     config["pipeline_profile"] = profile
-    with get_session() as session:
-        ws = ensure_workspace(session, workspace)
-        doc = get_document(session, document_id, ws.id)
-        if doc is None:
-            raise HTTPException(status_code=404, detail="document_not_found")
-        version = latest_version(session, doc.id)
-        if version is None:
-            raise HTTPException(status_code=422, detail="no_version")
-        run = ProcessingRun(
-            id=f"run_{uuid.uuid4().hex[:16]}",
-            document_version_id=version.id,
-            workspace_id=ws.id,
-            pipeline_profile=profile,
-            engine_name="pipeline",
-            engine_version="0.1.0",
-            config_json=json.dumps(config, ensure_ascii=False),
-            status="queued",
-            total_pages=version.page_count,
-        )
-        session.add(run)
-        session.flush()
-        run_id = run.id
+    try:
+        with get_session() as session:
+            ws = ensure_workspace(session, workspace)
+            doc = get_document(session, document_id, ws.id)
+            if doc is None:
+                raise HTTPException(status_code=404, detail="document_not_found")
+            version = latest_version(session, doc.id)
+            if version is None:
+                raise HTTPException(status_code=422, detail="no_version")
+            run = ProcessingRun(
+                id=f"run_{uuid.uuid4().hex[:16]}",
+                document_version_id=version.id,
+                workspace_id=ws.id,
+                pipeline_profile=profile,
+                engine_name="pipeline",
+                engine_version="0.1.0",
+                config_json=json.dumps(config, ensure_ascii=False),
+                status="queued",
+                total_pages=version.page_count,
+            )
+            session.add(run)
+            session.flush()
+            run_id = run.id
+    except BaseException:
+        # HTTPException 404/422 and any DB failure must clear the marker so
+        # the key is not stuck busy until the TTL lease expires.
+        if idem_key:
+            _idem_release(idem_key)
+        raise
     result = {"processing_run_id": run_id, "status": "queued", "status_url": f"/api/v1/runs/{run_id}"}
-    if idempotency_key:
-        _idem_put(idempotency_key, result)
+    if idem_key:
+        _idem_put(idem_key, result)
     return result
 
 
 @app.get("/api/v1/runs/{run_id}")
 def run_status(
     run_id: str,
-    workspace: str = Header(default="default", alias="X-Workspace"),
+    principal: Principal = Depends(_require_documents_read),
 ):
+    workspace = principal.workspace
     with get_session() as session:
         ws = ensure_workspace(session, workspace)
         run = get_run(session, run_id, ws.id)
@@ -907,8 +1220,9 @@ def run_status(
 @app.get("/api/v1/runs/{run_id}/result")
 def run_result(
     run_id: str,
-    workspace: str = Header(default="default", alias="X-Workspace"),
+    principal: Principal = Depends(_require_documents_read),
 ):
+    workspace = principal.workspace
     with get_session() as session:
         ws = ensure_workspace(session, workspace)
         run = get_run(session, run_id, ws.id)
@@ -925,8 +1239,9 @@ def run_result(
 def run_export(
     run_id: str,
     format: str = Query(default="md", pattern="^(md|markdown|json|txt)$"),
-    workspace: str = Header(default="default", alias="X-Workspace"),
+    principal: Principal = Depends(_require_documents_read),
 ):
+    workspace = principal.workspace
     with get_session() as session:
         ws = ensure_workspace(session, workspace)
         run = get_run(session, run_id, ws.id)
@@ -952,8 +1267,9 @@ def run_export(
 @app.get("/api/v1/runs/{run_id}/artifacts")
 def run_artifacts(
     run_id: str,
-    workspace: str = Header(default="default", alias="X-Workspace"),
+    principal: Principal = Depends(_require_documents_read),
 ):
+    workspace = principal.workspace
     with get_session() as session:
         ws = ensure_workspace(session, workspace)
         run = get_run(session, run_id, ws.id)
@@ -971,8 +1287,9 @@ def run_artifacts(
 async def save_review(
     run_id: str,
     request: Request,
-    workspace: str = Header(default="default", alias="X-Workspace"),
+    principal: Principal = Depends(_require_review_write),
 ):
+    workspace = principal.workspace
     body = await request.json()
     with get_session() as session:
         ws = ensure_workspace(session, workspace)

@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import importlib
-import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def _aware(dt: datetime) -> datetime:
+    """SQLite returns naive datetimes even for DateTime(timezone=True)."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
 
 
 @pytest.fixture()
@@ -64,7 +71,10 @@ def test_put_exceeding_max_bytes_is_413(client, monkeypatch):
 
 
 def test_complete_with_expired_session_is_404(client):
-    import opendoc_ai.api.app as api_app
+    from datetime import datetime, timedelta, timezone
+
+    from opendoc_ai.db.models import UploadSession
+    from opendoc_ai.db.session import get_session
 
     body = _create_session(client, workspace="ws_edge")
     upload_id = body["upload_id"]
@@ -77,7 +87,10 @@ def test_complete_with_expired_session_is_404(client):
     assert put.status_code == 200, put.text
 
     # Force the session past its TTL; complete prunes expired entries first.
-    api_app._UPLOAD_SESSIONS[upload_id]["expires_at"] = time.time() - 1.0
+    with get_session() as session:
+        row = session.get(UploadSession, upload_id)
+        assert row is not None
+        row.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
 
     done = client.post(
         f"/api/v1/uploads/{upload_id}/complete",
@@ -113,8 +126,6 @@ def test_double_complete_same_upload_id_is_404(client):
 
 
 def test_put_twice_overwrites_final_size(client):
-    import opendoc_ai.api.app as api_app
-
     body = _create_session(client, workspace="ws_edge")
     upload_id = body["upload_id"]
     hdrs = {"X-Workspace": "ws_edge", "Content-Type": "application/pdf"}
@@ -130,9 +141,14 @@ def test_put_twice_overwrites_final_size(client):
     assert put2.status_code == 200, put2.text
     assert put2.json()["size_bytes"] == len(second_bytes)
 
-    session_info = api_app._UPLOAD_SESSIONS[upload_id]
-    assert session_info["size_bytes"] == len(second_bytes)
-    assert session_info["sha256"] is not None
+    from opendoc_ai.db.models import UploadSession
+    from opendoc_ai.db.session import get_session
+
+    with get_session() as session:
+        row = session.get(UploadSession, upload_id)
+        assert row is not None
+        assert row.size_bytes == len(second_bytes)
+        assert row.sha256 is not None
 
     # Complete promotes the overwritten (second) payload, not the first.
     done = client.post(
@@ -141,7 +157,6 @@ def test_put_twice_overwrites_final_size(client):
     )
     assert done.status_code == 202, done.text
 
-    from opendoc_ai.db import get_session
     from opendoc_ai.db.models import Document
 
     with get_session() as session:
@@ -167,6 +182,131 @@ def test_complete_workspace_mismatch_is_404(client):
     )
     assert done.status_code == 404, done.text
     assert done.json()["code"] == "NOT_FOUND"
+
+
+def test_session_survives_process_restart(client):
+    """Regression: create on replica A, PUT/complete on replica B (same DB).
+
+    The old in-process dict made this 404; sessions now live in the DB.
+    """
+    body = _create_session(client, workspace="ws_edge")
+    upload_id = body["upload_id"]
+    data = (FIXTURES / "simple.pdf").read_bytes()
+
+    # Simulate a second API process: re-import the app module (fresh module
+    # state) against the same tmp SQLite file + data dir.
+    import opendoc_ai.api.app as api_app
+
+    importlib.reload(api_app)
+    with TestClient(api_app.app) as client_b:
+        put = client_b.put(
+            f"/api/v1/uploads/{upload_id}",
+            content=data,
+            headers={"X-Workspace": "ws_edge", "Content-Type": "application/pdf"},
+        )
+        assert put.status_code == 200, put.text
+        done = client_b.post(
+            f"/api/v1/uploads/{upload_id}/complete",
+            headers={"X-Workspace": "ws_edge"},
+        )
+        assert done.status_code == 202, done.text
+        assert done.json()["processing_run_id"].startswith("run_")
+
+
+def test_session_state_lives_in_db_not_memory(client):
+    """After create the row exists in upload_sessions; complete deletes it."""
+    from opendoc_ai.db.models import UploadSession
+    from opendoc_ai.db.session import get_session
+
+    body = _create_session(client, workspace="ws_edge")
+    upload_id = body["upload_id"]
+
+    with get_session() as session:
+        row = session.get(UploadSession, upload_id)
+        assert row is not None
+        assert row.workspace_id == "ws_edge"
+        assert row.filename == "simple.pdf"
+        assert row.content_type == "application/pdf"
+        assert row.quarantine_key == body["quarantine_key"]
+        assert row.size_bytes is None
+
+    data = (FIXTURES / "simple.pdf").read_bytes()
+    put = client.put(
+        body["upload_url"],
+        content=data,
+        headers={"X-Workspace": "ws_edge", "Content-Type": "application/pdf"},
+    )
+    assert put.status_code == 200, put.text
+
+    with get_session() as session:
+        row = session.get(UploadSession, upload_id)
+        assert row is not None
+        assert row.size_bytes == len(data)
+        assert row.sha256 == put.json()["sha256"]
+
+    done = client.post(
+        f"/api/v1/uploads/{upload_id}/complete",
+        headers={"X-Workspace": "ws_edge"},
+    )
+    assert done.status_code == 202, done.text
+
+    with get_session() as session:
+        assert session.get(UploadSession, upload_id) is None
+
+
+def test_session_ttl_is_900_seconds(client):
+    from datetime import timedelta
+
+    from opendoc_ai.db.models import UploadSession
+    from opendoc_ai.db.session import get_session
+
+    body = _create_session(client, workspace="ws_edge")
+    upload_id = body["upload_id"]
+
+    with get_session() as session:
+        row = session.get(UploadSession, upload_id)
+        assert row is not None
+        ttl = (_aware(row.expires_at) - _aware(row.created_at)).total_seconds()
+    assert abs(ttl - 900.0) < 2.0, f"expected ~900s TTL, got {ttl}"
+
+
+def test_expired_session_prunes_on_put_and_row_is_deleted(client):
+    from datetime import timedelta
+
+    from opendoc_ai.db.models import UploadSession
+    from opendoc_ai.db.session import get_session
+
+    body = _create_session(client, workspace="ws_edge")
+    upload_id = body["upload_id"]
+
+    with get_session() as session:
+        row = session.get(UploadSession, upload_id)
+        assert row is not None
+        row.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+
+    put = client.put(
+        body["upload_url"],
+        content=b"%PDF-1.4",
+        headers={"X-Workspace": "ws_edge", "Content-Type": "application/pdf"},
+    )
+    assert put.status_code == 404, put.text
+    assert put.json()["code"] == "NOT_FOUND"
+
+    done = client.post(
+        f"/api/v1/uploads/{upload_id}/complete",
+        headers={"X-Workspace": "ws_edge"},
+    )
+    assert done.status_code == 404, done.text
+
+    with get_session() as session:
+        assert session.get(UploadSession, upload_id) is None
+
+
+def test_upload_sessions_table_registered(client):
+    from opendoc_ai.db.session import Base, init_db
+
+    init_db()
+    assert "upload_sessions" in Base.metadata.tables
 
 
 def test_put_non_pdf_bytes_then_complete(client):

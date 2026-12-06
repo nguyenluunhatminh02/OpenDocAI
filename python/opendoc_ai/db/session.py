@@ -31,6 +31,11 @@ def get_engine():
             db_path = Path(url.removeprefix("sqlite:///"))
             db_path.parent.mkdir(parents=True, exist_ok=True)
             connect_args = {"check_same_thread": False}
+            # Note: PRAGMA foreign_keys is intentionally NOT enabled here.
+            # ProcessingRun.workspace_id has a ForeignKey in the model (enforced
+            # on PostgreSQL; recorded in DDL for new SQLite DBs) but existing
+            # SQLite files and synthetic workspace_id fixtures would fail if the
+            # pragma were turned on without a broader data/fixture fix.
         else:
             connect_args = {}
         _engine = create_engine(url, connect_args=connect_args, future=True)

@@ -15,3 +15,22 @@ venv/
 .env
 .env.*
 !.env.example
+
+# Claude Code runtime logs — may contain secrets, never commit
+# (root-anchored + ** so nested trees like apps/web/.claude/ are covered)
+.claude/*.log
+.claude/**/*.log
+.claude/logs/
+**/.claude/*.log
+**/.claude/**/*.log
+**/.claude/logs/
+
+# Local dev artifacts — never commit
+node_modules/
+apps/web/node_modules/
+apps/web/.next/
+.next/
+data/
+*.db
+*.bundle
+backups/

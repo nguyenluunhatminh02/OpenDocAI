@@ -111,14 +111,41 @@ def test_middleware_wrong_key_returns_401(client_mw, monkeypatch):
 
 
 def test_middleware_correct_key_returns_200(client_mw, monkeypatch):
-    """Middleware: correct key allows the request and sets workspace."""
+    """Middleware: a correct key bound in OPENDOC_API_KEYS allows the request
+    and sets workspace from the registry binding (X-Workspace is ignored)."""
     monkeypatch.setenv("OPENDOC_API_KEY", "mw-secret")
+    monkeypatch.setenv("OPENDOC_API_KEYS", "mw-secret:tenant-1:owner")
     response = client_mw.get(
         "/protected",
-        headers={"X-API-Key": "mw-secret", "X-Workspace": "tenant-1"},
+        headers={"X-API-Key": "mw-secret", "X-Workspace": "other-ws"},
     )
     assert response.status_code == 200
     assert response.json()["workspace"] == "tenant-1"
+
+
+def test_middleware_global_key_without_registry_returns_401(client_mw, monkeypatch):
+    """Middleware: the global key alone (no registry binding) is rejected —
+    it cannot be used to pick an arbitrary workspace via X-Workspace."""
+    monkeypatch.setenv("OPENDOC_API_KEY", "mw-secret")
+    monkeypatch.delenv("OPENDOC_API_KEYS", raising=False)
+    response = client_mw.get(
+        "/protected",
+        headers={"X-API-Key": "mw-secret", "X-Workspace": "any_tenant"},
+    )
+    assert response.status_code == 401
+
+
+def test_middleware_registry_key_returns_200(client_mw, monkeypatch):
+    """Middleware: a registry-bound key (not the global key) is accepted and
+    resolves its bound workspace."""
+    monkeypatch.setenv("OPENDOC_API_KEY", "main")
+    monkeypatch.setenv("OPENDOC_API_KEYS", "key1:ws_a:owner")
+    response = client_mw.get(
+        "/protected",
+        headers={"X-API-Key": "key1", "X-Workspace": "ws_evil"},
+    )
+    assert response.status_code == 200
+    assert response.json()["workspace"] == "ws_a"
 
 
 def test_middleware_workspace_default(client_mw, monkeypatch):

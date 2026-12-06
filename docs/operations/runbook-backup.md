@@ -84,7 +84,8 @@ cross-version and corruption-escape hatch.
 ## 2. SQLite backup (default MVP backend)
 
 SQLite has no WAL-archiving story here; back up the database file with writes
-quiesced:
+quiesced. For a one-shot tar of the whole `data/` tree (SQLite DB +
+`objects/`), use [`scripts/backup.sh`](../../scripts/backup.sh).
 
 ```bash
 # Stop writers first (see §5 quiesce), then:
@@ -112,6 +113,7 @@ be restored together.
 rsync -a --delete data/objects/ "/var/backups/opendoc/objects_$(date -u +%Y%m%d)/"
 # or a filesystem snapshot if the volume supports it:
 #   btrfs subvolume snapshot / zfs snapshot / lvm snapshot
+# One-shot tar of data/ (DB + objects): scripts/backup.sh
 ```
 
 - `rsync` gives point-in-time copies; pair each with a same-minute database
@@ -165,6 +167,8 @@ per deployment and document it:
 
 1. Stop writers: `docker compose stop api worker` (SQLite) or stop `api`
    and `worker` only (PostgreSQL keeps running; just stop app writes).
+   `scripts/backup.sh` performs this best-effort quiesce automatically when
+   Docker Compose is available (skip with `OPENDOC_QUIESCE=0`).
 2. Take the database backup (§1 or §2) and the object store backup (§3)
    back-to-back.
 3. Restart: `docker compose start api worker`.
@@ -195,4 +199,6 @@ A backup that has never been restored is a hope, not a backup.
 - Weekly: `pg_restore --list` (or `sqlite3 ... .tables`) against a scratch
   database to prove the dump loads.
 - Per release: a full restore drill — see
-  [restore-drill-checklist.md](restore-drill-checklist.md).
+  [restore-drill-checklist.md](restore-drill-checklist.md). The drill uses
+  `scripts/restore.sh` to extract a `data/` tar produced by
+  `scripts/backup.sh` (MVP SQLite/local-store path).

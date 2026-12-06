@@ -48,6 +48,12 @@ For RPO below the dump interval, enable **WAL archiving** (see
 sqlite3 data/opendoc.db ".backup '/var/backups/opendoc/opendoc_$(date -u +%Y%m%dT%H%M%SZ).db'"
 ```
 
+One-shot tar of the whole `data/` tree (SQLite DB + local objects):
+
+```bash
+scripts/backup.sh [DEST_DIR]   # default DEST: ./backups
+```
+
 ### Object store
 
 ```bash
@@ -82,6 +88,9 @@ High-level sequence (full steps:
 1. Stop the stack (`docker compose stop api worker web`).
 2. Restore the database (pg_dump / PITR / SQLite copy).
 3. Restore the object store (rsync / volume snapshot / replication).
+   For a `data/` tar from `scripts/backup.sh`:
+   `scripts/restore.sh ARCHIVE [TARGET_DIR]` (add `--force` only to
+   overwrite a non-empty target).
 4. Run the **reconcile script** to find dangling keys and orphans.
 5. **Re-enqueue** runs stuck in `processing`:
 
@@ -129,6 +138,8 @@ result. Use the checklist:
 | RPO/RTO table | [`operations/rpo-rto.md`](../operations/rpo-rto.md) |
 | Backup runbook | [`operations/runbook-backup.md`](../operations/runbook-backup.md) |
 | Restore runbook | [`operations/runbook-restore.md`](../operations/runbook-restore.md) |
+| One-shot data/ tar | [`scripts/backup.sh`](../../scripts/backup.sh) |
+| Extract data/ tar | [`scripts/restore.sh`](../../scripts/restore.sh) |
 | Reconcile script | [`operations/reconcile-storage.md`](../operations/reconcile-storage.md) |
 | Drill checklist | [`operations/restore-drill-checklist.md`](../operations/restore-drill-checklist.md) |
 | Operations index | [`operations/README.md`](../operations/README.md) |

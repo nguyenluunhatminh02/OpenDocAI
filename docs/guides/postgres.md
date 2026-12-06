@@ -130,8 +130,10 @@ active:
   entries in `MIGRATIONS` once and records them in a `schema_migrations` table
   (`current_version(engine)` returns the high-water mark).
 
-At the time of writing `MIGRATIONS` is empty, so both paths are equivalent for
-a fresh database. When you add a schema change that `create_all` cannot express
+`MIGRATIONS` currently registers one entry (version 1: unique
+`workspaces.name` + `uq_workspaces_name` index), so `ensure_schema` and bare
+`create_all` differ on databases that still need that migration applied.
+When you add a schema change that `create_all` cannot express
 (rename, retype, backfill), register a `Migration(version=..., apply=...)` in
 `MIGRATIONS` rather than editing tables by hand; `ensure_schema` will apply it
 exactly once per database.
@@ -197,4 +199,6 @@ run (engine URL forwarding + PostgreSQL DDL compilation, no server needed).
 | Column changes not applied | `create_all` cannot alter tables | Register a `Migration` and run `ensure_schema` |
 
 See also: `docs/guides/quickstart.md` (general setup),
-`docs/guides/api.md` (`OPENDOC_DATABASE_URL` in the configuration table).
+`docs/guides/api.md` (`OPENDOC_DATABASE_URL` in the configuration table),
+`docs/operations/migrations.md` (operations runbook: `create_all` limits and
+the recommended Alembic adoption path).

@@ -115,6 +115,14 @@ services:
     restart: unless-stopped
     environment:
       NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-http://localhost:8000}
+      # Non-secret flag: route UI calls through the same-origin Next.js proxy
+      # (app/api/proxy) so the API key is injected server-side.
+      NEXT_PUBLIC_API_PROXY: ${NEXT_PUBLIC_API_PROXY:-/api/proxy}
+      # Server-only: read by the Next.js proxy route handler; never shipped
+      # to the browser. Null-passthrough, same pattern as the api service.
+      OPENDOC_API_KEY:
+      # Server-only upstream target for the proxy route (api container).
+      OPENDOC_API_UPSTREAM: ${OPENDOC_API_UPSTREAM:-http://api:8000}
       PORT: "3000"
     ports:
       - "${OPENDOC_WEB_PORT:-3000}:3000"

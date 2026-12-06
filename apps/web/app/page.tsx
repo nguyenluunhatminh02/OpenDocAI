@@ -1,9 +1,6 @@
 import Link from 'next/link';
 import UploadDropzone from '@/components/UploadDropzone';
-
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE?.replace(/\/+$/, '') ||
-  'http://localhost:8000';
+import { API_BASE } from '@/lib/api';
 
 type DocumentItem = {
   document_id: string;

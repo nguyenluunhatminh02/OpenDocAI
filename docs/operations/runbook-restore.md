@@ -106,6 +106,9 @@ docker compose exec -T db psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
 cp /var/backups/opendoc/sqlite/opendoc_YYYYMMDDTHHMMSSZ.db data/opendoc.db
 ```
 
+For a `data/` tar produced by `scripts/backup.sh`, extract with
+`scripts/restore.sh ARCHIVE [TARGET_DIR]` (see §3a).
+
 Verify:
 
 ```bash
@@ -120,6 +123,14 @@ sqlite3 data/opendoc.db "SELECT count(*) FROM documents; SELECT count(*) FROM pr
 
 ```bash
 rsync -a /var/backups/opendoc/objects_YYYYMMDD/ data/objects/
+```
+
+If the backup was taken as a single `data/` tar with `scripts/backup.sh`,
+extract it instead:
+
+```bash
+scripts/restore.sh backups/opendoc_DATA_YYYYMMDDTHHMMSSZ.tar.gz ./data
+# use --force only if ./data already has content you intend to overwrite
 ```
 
 ### 3b. SeaweedFS volume snapshot

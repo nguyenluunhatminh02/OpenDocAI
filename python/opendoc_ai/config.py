@@ -60,7 +60,9 @@ class Settings(BaseSettings):
     llm_prompt_version: str = "kie-v1"
 
     # Rate limiting and storage quota (Master Plan §17.2)
-    rate_limit_per_minute: int = 0  # 0 = unlimited
+    # 0 = unlimited. Enforced per process/worker (in-memory); multi-instance
+    # deployments need a shared store, which is not implemented today.
+    rate_limit_per_minute: int = 0
     storage_quota_bytes: int = 0  # 0 = unlimited
 
     # Message queue (optional; when unset, worker falls back to in-process polling)
@@ -81,11 +83,21 @@ class Settings(BaseSettings):
     # Per-workspace storage quota in bytes (None = unlimited)
     quota_bytes_per_workspace: int | None = None
 
-    # Requests-per-minute limit (None = unlimited)
+    # Requests-per-minute limit (None = unlimited). Enforced per
+    # process/worker (in-memory); multi-instance needs a shared store.
     rate_limit_rpm: int | None = None
 
     # Idempotency-key record TTL
     idempotency_ttl_seconds: int = 86400
+
+    # CORS allowed origins (comma-separated). Plain string on purpose:
+    # pydantic-settings JSON-parses complex env values and would reject
+    # "http://a,http://b" if declared as list/tuple.
+    cors_origins: str = "http://localhost:3000"
+
+    def cors_origin_list(self) -> list[str]:
+        """Parse ``cors_origins`` into a stripped, non-empty origin list."""
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
 
 @lru_cache

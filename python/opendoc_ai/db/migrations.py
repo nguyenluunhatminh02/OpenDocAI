@@ -57,6 +57,85 @@ class Migration:
 MIGRATIONS: list[Migration] = []
 
 
+def _apply_workspace_name_unique(engine: Engine) -> None:
+    """Dedupe ``workspaces`` by name (keep oldest) and add a unique index.
+
+    Existing databases:
+      * ``workspaces.name`` gains a unique index (SQLite cannot
+        ``ALTER TABLE ... ADD CONSTRAINT UNIQUE``, so we create
+        ``uq_workspaces_name`` instead). Fresh DBs created by ``create_all``
+        already have the ORM-level unique constraint; the extra index is
+        harmless and idempotent.
+      * ``processing_runs.workspace_id`` → ``workspaces.id`` FK is emitted in
+        DDL for databases created by ``create_all`` after this change, but is
+        NOT added to existing SQLite files here (would require a risky table
+        rebuild). Existing PostgreSQL databases need a manual
+        ``ALTER TABLE processing_runs ADD CONSTRAINT ... FOREIGN KEY ...``.
+        SQLite does not enable ``PRAGMA foreign_keys`` by default, so the FK
+        is not checked on existing SQLite files either way.
+    """
+    with engine.begin() as conn:
+        dup_names = conn.execute(
+            text("SELECT name FROM workspaces GROUP BY name HAVING COUNT(*) > 1")
+        ).fetchall()
+        for (name,) in dup_names:
+            keep = conn.execute(
+                text(
+                    "SELECT id FROM workspaces WHERE name = :name "
+                    "ORDER BY created_at ASC, id ASC LIMIT 1"
+                ),
+                {"name": name},
+            ).fetchone()
+            if keep is None:
+                continue
+            keep_id = keep[0]
+            others = conn.execute(
+                text(
+                    "SELECT id FROM workspaces WHERE name = :name AND id != :keep_id"
+                ),
+                {"name": name, "keep_id": keep_id},
+            ).fetchall()
+            for (other_id,) in others:
+                # Repoint FK children before deleting the duplicate row.
+                conn.execute(
+                    text(
+                        "UPDATE documents SET workspace_id = :keep_id "
+                        "WHERE workspace_id = :other_id"
+                    ),
+                    {"keep_id": keep_id, "other_id": other_id},
+                )
+                conn.execute(
+                    text(
+                        "UPDATE processing_runs SET workspace_id = :keep_id "
+                        "WHERE workspace_id = :other_id"
+                    ),
+                    {"keep_id": keep_id, "other_id": other_id},
+                )
+                conn.execute(
+                    text("DELETE FROM workspaces WHERE id = :other_id"),
+                    {"other_id": other_id},
+                )
+        # Unique index on name (idempotent; works for SQLite and PostgreSQL).
+        conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_workspaces_name "
+                "ON workspaces (name)"
+            )
+        )
+
+
+MIGRATIONS.append(
+    Migration(
+        version=1,
+        description=(
+            "Unique workspaces.name (dedupe + uq_workspaces_name index); "
+            "document ProcessingRun.workspace_id FK for new DBs only"
+        ),
+        apply=_apply_workspace_name_unique,
+    )
+)
+
+
 def _ensure_migration_table(engine: Engine) -> None:
     """Create the schema_migrations table if it does not exist."""
     SchemaMigrationBase.metadata.create_all(bind=engine)
@@ -90,6 +169,11 @@ def ensure_schema(engine: Engine) -> None:
     """
     _ensure_migration_table(engine)
 
+    # Register ORM models on Base.metadata — create_all only creates tables
+    # for models already imported. init_db() does this import; ensure_schema
+    # must too, otherwise a clean process (no prior models import) creates
+    # nothing and migration apply then fails with "no such table".
+    from opendoc_ai.db import models  # noqa: F401
     from opendoc_ai.db.session import Base
 
     Base.metadata.create_all(bind=engine)

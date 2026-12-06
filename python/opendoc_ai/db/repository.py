@@ -6,6 +6,7 @@ import json
 from datetime import datetime, timezone
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from opendoc_ai.db.models import (
@@ -24,14 +25,29 @@ def ensure_workspace(session: Session, name: str = "default") -> Workspace:
     ws = session.scalar(select(Workspace).where(Workspace.name == name))
     if ws is None:
         ws = Workspace(name=name)
-        session.add(ws)
-        session.flush()
+        # Savepoint so a lost create race (unique name) rolls back only this
+        # insert, not other uncommitted work in the caller's session.
+        try:
+            with session.begin_nested():
+                session.add(ws)
+                session.flush()
+        except IntegrityError:
+            ws = session.scalar(select(Workspace).where(Workspace.name == name))
+            if ws is None:
+                raise
     return ws
 
 
 def get_document(session: Session, document_id: str, workspace_id: str) -> Document | None:
+    # Soft-deleted documents are treated as absent: get_document feeds
+    # GET detail, GET runs, and POST process — all of which must 404 for
+    # a doc whose deleted_at is set (list_documents already filters).
     return session.scalar(
-        select(Document).where(Document.id == document_id, Document.workspace_id == workspace_id)
+        select(Document).where(
+            Document.id == document_id,
+            Document.workspace_id == workspace_id,
+            Document.deleted_at.is_(None),
+        )
     )
 
 

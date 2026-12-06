@@ -166,7 +166,11 @@ Rules:
   `Content-Type`. The client must send the returned headers verbatim
   (the signature covers `Content-Type`). `max_bytes` is **advisory** —
   enforce with a bucket policy / `content-length-range` or verify size
-  during complete-upload validation. Requires `boto3`.
+  during complete-upload validation. Requires `boto3`. **Bucket CORS
+  required**: browsers PUT-ing directly to the presigned URL need a CORS
+  configuration on the bucket allowing `PUT` from the web app origin(s),
+  with `AllowedHeaders: *` and `ExposeHeaders: ETag` (and typically
+  `HEAD`/`GET` if any client-side verification reads the object).
 - Any other store type → `PresignError UNSUPPORTED_STORE`.
 
 Production note: a true storage-side POST/PUT flow still needs the

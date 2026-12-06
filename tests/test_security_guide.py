@@ -79,3 +79,31 @@ def test_guide_mentions_no_seccomp(guide_text: str) -> None:
     assert "seccomp" in guide_text.lower(), (
         "guide must be honest about the lack of seccomp"
     )
+
+
+def test_guide_documents_rate_limit_single_instance_limitation(
+    guide_text: str,
+) -> None:
+    """§5 must disclose that the rate limiter is in-process only."""
+    # Isolate §5 (Rate limit and quota enablement).
+    start = guide_text.find("## 5. Rate limit")
+    assert start != -1, "guide must have a §5 rate-limit section"
+    end = guide_text.find("\n## ", start + 1)
+    section5 = guide_text[start:] if end == -1 else guide_text[start:end]
+    lower = section5.lower()
+
+    assert "rate limit" in lower, "§5 must discuss rate limiting"
+    scoped = ("in-process" in lower) or ("per-process" in lower) or (
+        "per process" in lower
+    ) or ("per worker" in lower) or ("single-instance" in lower)
+    assert scoped, (
+        "§5 must state the limiter is in-process/per-process/per-worker "
+        "(single-instance limitation)"
+    )
+    multi = ("multi-instance" in lower) or ("shared store" in lower) or (
+        "redis" in lower
+    ) or ("replica" in lower)
+    assert multi, (
+        "§5 must note that multi-instance deployments need a shared store "
+        "(e.g. Redis) which is not implemented"
+    )

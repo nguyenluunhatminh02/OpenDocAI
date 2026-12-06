@@ -18,8 +18,33 @@ import type {
   UploadSession,
 } from './types';
 
+/**
+ * Same-origin proxy prefix (e.g. ``/api/proxy``) served by the server-only
+ * route handler ``app/api/proxy/[...path]/route.ts``. When set, every API
+ * call goes through that route so ``X-API-Key`` is attached server-side from
+ * the server environment (``OPENDOC_API_KEY``) — the secret is never shipped
+ * to the browser. Leave unset/empty to talk to ``NEXT_PUBLIC_API_BASE``
+ * directly (legacy deployments without the proxy route).
+ */
+const RAW_PROXY_BASE = process.env.NEXT_PUBLIC_API_PROXY || '';
+
+function stripTrailingSlash(value: string): string {
+  return value.replace(/\/+$/, '');
+}
+
+/** Non-empty when the same-origin proxy is enabled, else ``''``. */
+export function proxyBaseUrl(): string {
+  return RAW_PROXY_BASE ? stripTrailingSlash(RAW_PROXY_BASE) : '';
+}
+
+/**
+ * Base for all API requests: the same-origin proxy path when
+ * ``NEXT_PUBLIC_API_PROXY`` is configured, otherwise the direct API origin.
+ * Paths are always appended as ``${API_BASE}/api/v1/...``.
+ */
 export const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
+  proxyBaseUrl() ||
+  stripTrailingSlash(process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000');
 
 const DEFAULT_WORKSPACE = 'default';
 

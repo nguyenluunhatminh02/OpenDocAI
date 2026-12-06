@@ -7,8 +7,9 @@ stream stops at a terminal status (``succeeded``, ``failed``, ``cancelled`` or
 ``review_required``), when the client disconnects, or after a caller-supplied
 maximum duration (``max_seconds``).
 
-Runs are workspace-scoped via the ``X-Workspace`` header, mirroring the rest of
-the control plane (see ``opendoc_ai.api.app``). This router is intentionally
+Runs are workspace-scoped via the authenticated principal (see
+``opendoc_ai.api.authz``), mirroring the rest of the control plane (see
+``opendoc_ai.api.app``). This router is intentionally
 independent of ``app.py`` so it can be included by the application factory
 without touching that file:
 
@@ -24,14 +25,21 @@ import time
 from collections.abc import AsyncIterator
 from typing import Any
 
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
+from opendoc_ai.api.authz import Principal, require_authorization
 from opendoc_ai.db import get_session
 from opendoc_ai.db.models import ProcessingRun
 from opendoc_ai.db.repository import ensure_workspace, get_run
 
 router = APIRouter()
+
+
+def _require_documents_read(request: Request) -> Principal:
+    """Authorize a run-events stream read against the caller's principal."""
+    return require_authorization(request, "documents:read")
+
 
 # Statuses that mean the run will not progress any further.
 TERMINAL_STATUSES: frozenset[str] = frozenset(
@@ -131,7 +139,7 @@ async def _event_stream(
 @router.get("/api/v1/runs/{run_id}/events")
 def run_events(
     run_id: str,
-    workspace: str = Header(default="default", alias="X-Workspace"),
+    principal: Principal = Depends(_require_documents_read),
     poll_interval: float = Query(
         default=DEFAULT_POLL_INTERVAL_SECONDS,
         ge=0.02,
@@ -146,6 +154,7 @@ def run_events(
     ),
 ) -> StreamingResponse:
     """Stream processing-run status changes as Server-Sent Events."""
+    workspace = principal.workspace
     # Validate existence up front so a missing/foreign run yields a real 404
     # rather than an error event inside a 200 stream.
     if _load_snapshot(run_id, workspace) is None:

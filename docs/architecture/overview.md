@@ -19,8 +19,8 @@ status table and the gap audit against the Master Plan) and the ADRs under
    +-------------------------------------------------------------+
    |  FastAPI control plane (python/opendoc_ai/api/app.py)       |
    |  /documents  /runs/{id}  /export  /artifacts  /review       |
-   |  (sse.py and auth.py exist as library modules but are       |
-   |   NOT mounted in the served app)                            |
+   |  (sse_router included when importable; ApiKeyMiddleware     |
+   |   added only when OPENDOC_API_KEY is set)                   |
    +--------------------------+----------------+-----------------+
                               | SQLAlchemy     | ObjectStore
                               v                v
@@ -37,7 +37,8 @@ status table and the gap audit against the Master Plan) and the ADRs under
    +-------------------------------------------------------------+
    |  Background worker (python -m opendoc_ai.workers.worker)    |
    |  claim -> run_pipeline -> write artifacts -> update state   |
-   |  (runs in-process; sandbox.run_with_limits is NOT called)   |
+   |  (sandboxed child via run_with_limits; in-process only      |
+   |   under test monkeypatch)                                   |
    +--------------------------+----------------------------------+
                               v
    +-------------------------------------------------------------+
@@ -65,10 +66,10 @@ from the documented tree; the runtime behavior is what the tests exercise.
 | Layer | Location | Responsibility | Wired? |
 |---|---|---|---|
 | API | `python/opendoc_ai/api/app.py` | HTTP routes, workspace resolution, upload validation, run lifecycle | Yes |
-| Auth | `python/opendoc_ai/api/auth.py` | `require_api_key` dependency, `ApiKeyMiddleware` | **No** -- not imported by `app.py` |
-| SSE | `python/opendoc_ai/api/sse.py` | `GET /runs/{id}/events` event stream | **No** -- not mounted in `app.py` |
+| Auth | `python/opendoc_ai/api/auth.py` | `require_api_key` dependency, `ApiKeyMiddleware` | **Conditional** -- imported; `ApiKeyMiddleware` only when `OPENDOC_API_KEY` set |
+| SSE | `python/opendoc_ai/api/sse.py` | `GET /runs/{id}/events` event stream | **Yes** -- mounted when importable |
 | Worker | `python/opendoc_ai/workers/worker.py` | Claim queued runs, run pipeline, persist artifacts, update state | Yes |
-| Worker metrics | `python/opendoc_ai/workers/metrics.py` | In-process counters / duration summaries | **No** -- worker never calls it |
+| Worker metrics | `python/opendoc_ai/workers/metrics.py` | In-process counters / duration summaries | **Yes** -- `process_one` records via `get_worker_metrics()` |
 | Pipeline | `python/opendoc_ai/pipeline.py` | Orchestrate parse/OCR/quality/artifacts | Yes |
 | Engines | `python/opendoc_ai/engines/` | Native PDF, OCR adapters, render | Native only; OCR import-guarded |
 | Routing | `python/opendoc_ai/routing/` | Per-page native vs OCR/hybrid decision | Yes |
@@ -79,8 +80,8 @@ from the documented tree; the runtime behavior is what the tests exercise.
 | Quality | `python/opendoc_ai/quality/` | `run_quality_checks` + `run_extra_rules` | **Partial** -- only `run_quality_checks` is called |
 | Export | `python/opendoc_ai/export/` | Markdown, plain text, HTML, JSON, tables, chunks | **Partial** -- `text.py` exists but `/export?format=txt` returns Markdown |
 | Language | `python/opendoc_ai/lang/` | Heuristic vi/en detection + rich detector | **Partial** -- pipeline uses a one-liner; rich module is dead code |
-| Security | `python/opendoc_ai/security/` | Process sandbox, object-key validation | **No** -- `run_with_limits` never called |
-| Observability | `python/opendoc_ai/observability/` | One-line JSON logging with redaction | **No** -- neither API nor worker calls it |
+| Security | `python/opendoc_ai/security/` | Process sandbox, object-key validation | **Yes** -- `worker.py` and `queue_consumer.py` call `run_with_limits` |
+| Observability | `python/opendoc_ai/observability/` | One-line JSON logging with redaction | **Yes** -- `worker.py` calls `configure_logging` / `log_event` |
 | Eval | `python/opendoc_ai/eval/` | CER/WER/field/table metrics | Yes (library)
 | DB | `python/opendoc_ai/db/` | SQLAlchemy models, repository, migrations, session | Yes |
 | Storage | `python/opendoc_ai/storage/` | `LocalObjectStore`, `S3ObjectStore` (boto3-guarded) | Local yes; S3 optional |
@@ -125,27 +126,32 @@ from the documented tree; the runtime behavior is what the tests exercise.
 
 ## 4. What is *not* in the data flow
 
-These are modules that exist and are unit-tested but are **not** on the path
-above:
+These are modules that exist and are unit-tested but are **not on the primary
+document-processing path** above. A few (Auth, SSE) are wired into the API
+conditionally and noted as such:
 
-- `api/auth.py` -- API-key enforcement. The API is open; `X-Workspace` is
-  trusted as-is.
-- `api/sse.py` -- live status stream. Not mounted.
+- `api/auth.py` -- API-key enforcement. Auth is **conditional**: the API is
+  open when `OPENDOC_API_KEY` is unset, and `ApiKeyMiddleware` enforces
+  `X-API-Key` when it is set. `X-Workspace` is trusted as-is only in
+  dev/no-auth mode.
+- `api/sse.py` -- live status stream. Mounted by default when importable
+  (`app.include_router(_SSE_ROUTER)` in `app.py`).
 - `extraction/kie.py` -- rule-based field extraction. Never invoked.
 - `preprocessing/image.py` -- deskew/denoise/threshold. Never imported by the
   pipeline; `Page.deskew_angle_deg` is hardcoded `0.0`.
 - `lang/detect.py` -- the rich language detector. Pipeline uses a one-liner.
 - `quality/rules.py` (`run_extra_rules`) -- duplicate-text, reading-order,
   low-confidence detectors. Never called.
-- `security/sandbox.py` (`run_with_limits`) -- child-process sandboxing.
-  Worker runs `run_pipeline` in-process.
-- `observability/logging.py` -- structured JSON logger. Neither API nor worker
-  calls `configure_logging` / `log_event`.
-- `workers/metrics.py` -- `WorkerMetrics`. Worker never records.
+- `observability/logging.py` -- structured JSON logger. The API does not call
+  it, but the worker does (`configure_logging` / `log_event` in
+  `workers/worker.py`).
 - `export/text.py` -- real plain-text renderer. `/export?format=txt` returns
   Markdown instead.
 - `db/migrations.py` (`ensure_schema`) -- migration runner. Production calls
-  `init_db()` which only runs `create_all`; `MIGRATIONS` is empty.
+  `init_db()` which only runs `create_all`; registered `MIGRATIONS` entries
+  (currently version 1) are applied only when `ensure_schema` is invoked
+  explicitly. See `docs/operations/migrations.md` for the full semantics and
+  Alembic path.
 
 ---
 

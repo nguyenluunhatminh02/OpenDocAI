@@ -69,4 +69,27 @@ uploaded file as hostile input:
 - Keep dependencies patched, and re-audit [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
   when upgrading engines or model assets.
 
+### Credential exposure incident response
+
+If a secret appears in git history, a tracked runtime log, or any other
+committed blob:
+
+1. **Rotate/revoke immediately** — treat the credential as compromised and
+   replace it regardless of whether history is rewritten. History cleanup does
+   not un-leak a value that was already readable.
+2. **Untrack and ignore runtime logs** — remove log paths from the index with
+   `git rm --cached <path>` (keep local copies) and ensure `.gitignore` covers
+   Claude Code runtime logs (`.claude/*.log`, `.claude/**/*.log`,
+   `.claude/logs/`). These logs may capture prompts, tool output, and
+   incidental credentials; never commit them.
+3. **CI secret scanning is not a purge** — `.github/workflows/secret-scan.yml`
+   (gitleaks/trufflehog) runs on pull requests and can block *new* leaks, but
+   it does not remediate blobs already present in history.
+4. **History rewrite (if the remote received the logs)** — coordinate a
+   high-risk history rewrite (`git filter-repo` or `git filter-branch`) and
+   force-push only after rotation, as a separate change. Rewrites rewrite SHAs
+   and break existing clones; announce and coordinate with collaborators first.
+
+Do not paste leaked values into issues, PRs, SECURITY.md, tests, or logs.
+
 See `OpenDoc_AI_Master_Plan.md` §17 for the full security design.

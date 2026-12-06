@@ -18,7 +18,7 @@ from opendoc_ai.queue.base import (
     build_envelope,
     validate_envelope,
 )
-from opendoc_ai.queue.rabbitmq import RabbitMqQueue, available
+from opendoc_ai.queue.rabbitmq import RabbitMqQueue, available, _load_pika
 
 
 class InMemoryQueue:
@@ -148,6 +148,8 @@ def test_envelope_helpers() -> None:
 
 
 def test_available_false_without_url(monkeypatch) -> None:
+    if _load_pika() is None:
+        pytest.skip("optional dependency 'pika' is not installed")
     monkeypatch.delenv("OPENDOC_RABBITMQ_URL", raising=False)
     import opendoc_ai.config as config
 
@@ -164,6 +166,14 @@ def test_available_false_without_url(monkeypatch) -> None:
     with pytest.raises(RuntimeError, match="OPENDOC_RABBITMQ_URL"):
         RabbitMqQueue()
     config.get_settings.cache_clear()
+
+
+def test_available_false_when_pika_missing(monkeypatch) -> None:
+    """Without pika, available() is False and construction names pika."""
+    monkeypatch.setattr("opendoc_ai.queue.rabbitmq._load_pika", lambda: None)
+    assert available() is False
+    with pytest.raises(RuntimeError, match="pika"):
+        RabbitMqQueue()
 
 
 def test_rabbitmq_class_exposes_protocol_methods() -> None:

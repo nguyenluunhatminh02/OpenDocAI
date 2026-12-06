@@ -17,6 +17,10 @@ actual RTO. Target: within the RTO in [rpo-rto.md](rpo-rto.md).
 - [ ] Record its `document_id`, `processing_run_id`, and `sha256`.
 - [ ] Choose the backup pair to restore (DB dump + object snapshot) and
       record both **timestamps**.
+- [ ] SQLite/local-store MVP path: take the backup with
+      `scripts/backup.sh` (or a scheduled run from
+      [runbook-backup.md](runbook-backup.md)) and restore with
+      `scripts/restore.sh`.
 - [ ] Use an **isolated environment** (fresh Compose project, or restore
       over a dev instance — never production without a rollback plan).
 - [ ] Start a timer.

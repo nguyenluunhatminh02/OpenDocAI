@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from fastapi import FastAPI, HTTPException, Request
 from starlette.testclient import TestClient
@@ -178,12 +180,24 @@ class TestResolveWorkspaceAuthOn:
         assert p.workspace == "ws_global"
         assert p.role == "viewer"
 
-    def test_correct_key_without_registry_fallback(self, monkeypatch):
+    def test_global_key_without_registry_rejected(self, monkeypatch):
+        """The global key alone must not grant access: it has no workspace
+        binding, so it is rejected instead of falling back to X-Workspace."""
         monkeypatch.setenv("OPENDOC_API_KEY", "simple-key")
         monkeypatch.delenv("OPENDOC_API_KEYS", raising=False)
         req = _make_request({"X-API-Key": "simple-key", "X-Workspace": "my-ws"})
+        with pytest.raises(HTTPException) as exc_info:
+            resolve_workspace(req)
+        assert exc_info.value.status_code == 401
+
+    def test_global_key_in_registry_binds_workspace(self, monkeypatch):
+        """Global key present in the registry: registry binding wins and the
+        client-supplied X-Workspace header is ignored."""
+        monkeypatch.setenv("OPENDOC_API_KEY", "testkey")
+        monkeypatch.setenv("OPENDOC_API_KEYS", "testkey:ws_acme:owner")
+        req = _make_request({"X-API-Key": "testkey", "X-Workspace": "other_tenant"})
         p = resolve_workspace(req)
-        assert p.workspace == "my-ws"
+        assert p.workspace == "ws_acme"
         assert p.role == "owner"
 
     def test_does_not_trust_workspace_header_with_registry(self, monkeypatch):
@@ -320,3 +334,108 @@ class TestPrincipalId:
     def test_local_principal_without_key(self):
         p = Principal(workspace="ws_a", role="owner")
         assert p.principal_id == "local:ws_a:owner"
+
+
+# ---------------------------------------------------------------------------
+# Route wiring (api/app.py): workspace comes from the principal, never from
+# the client-supplied X-Workspace header when auth is enabled.
+# ---------------------------------------------------------------------------
+
+_FIXTURES = Path(__file__).parent / "fixtures"
+
+
+class TestRoutesUsePrincipalWorkspace:
+    """Integration tests against the real control-plane app (conftest's
+    ``app_client`` fixture: isolated DB/data dir, auth env cleared on reload)."""
+
+    @pytest.fixture()
+    def auth_client(self, app_client, monkeypatch):
+        monkeypatch.setenv("OPENDOC_API_KEY", "main")
+        monkeypatch.setenv(
+            "OPENDOC_API_KEYS",
+            "key1:ws_a:owner,key2:ws_b:viewer",
+        )
+        return app_client
+
+    def _upload(self, client, api_key: str, workspace: str) -> str:
+        data = (_FIXTURES / "simple.pdf").read_bytes()
+        resp = client.post(
+            "/api/v1/documents",
+            files={"file": ("simple.pdf", data, "application/pdf")},
+            headers={"X-API-Key": api_key, "X-Workspace": workspace},
+        )
+        assert resp.status_code == 202, resp.text
+        return resp.json()["document_id"]
+
+    def test_routes_use_principal_workspace_not_header(self, auth_client):
+        """Upload as key1 (ws_a); a listing by key2 (ws_b) must not see it,
+        even when key2 spoofs X-Workspace: ws_a."""
+        doc_id = self._upload(auth_client, "key1", "ws_a")
+
+        listing = auth_client.get(
+            "/api/v1/documents",
+            headers={"X-API-Key": "key2", "X-Workspace": "ws_a"},
+        )
+        assert listing.status_code == 200
+        ids = [item["document_id"] for item in listing.json()["items"]]
+        assert doc_id not in ids
+
+        mine = auth_client.get("/api/v1/documents", headers={"X-API-Key": "key1"})
+        assert mine.status_code == 200
+        assert doc_id in [item["document_id"] for item in mine.json()["items"]]
+
+    def test_routes_reject_cross_tenant_via_header(self, auth_client):
+        """key1 is bound to ws_a: spoofing X-Workspace: ws_b must not move the
+        request into ws_b (nor hide the ws_a document)."""
+        doc_id = self._upload(auth_client, "key1", "ws_a")
+
+        detail = auth_client.get(
+            f"/api/v1/documents/{doc_id}",
+            headers={"X-API-Key": "key1", "X-Workspace": "ws_b"},
+        )
+        assert detail.status_code == 200
+        assert detail.json()["document_id"] == doc_id
+
+        listing = auth_client.get(
+            "/api/v1/documents",
+            headers={"X-API-Key": "key1", "X-Workspace": "ws_b"},
+        )
+        assert listing.status_code == 200
+        assert doc_id in [item["document_id"] for item in listing.json()["items"]]
+
+    def test_viewer_cannot_write(self, auth_client):
+        """viewer role has no documents:write — POST /documents must be 403."""
+        data = (_FIXTURES / "simple.pdf").read_bytes()
+        resp = auth_client.post(
+            "/api/v1/documents",
+            files={"file": ("simple.pdf", data, "application/pdf")},
+            headers={"X-API-Key": "key2"},
+        )
+        assert resp.status_code == 403
+        assert "insufficient_permissions" in str(resp.json())
+
+    def test_global_key_without_registry_rejected_on_route(self, auth_client, monkeypatch):
+        """A global key with no registry binding is rejected at the route."""
+        monkeypatch.setenv("OPENDOC_API_KEYS", "")
+        resp = auth_client.get(
+            "/api/v1/documents",
+            headers={"X-API-Key": "main", "X-Workspace": "any_tenant"},
+        )
+        assert resp.status_code == 401
+
+    def test_dev_mode_x_workspace_still_works(self, app_client, monkeypatch):
+        """Auth disabled: X-Workspace header still scopes the request."""
+        monkeypatch.delenv("OPENDOC_API_KEY", raising=False)
+        monkeypatch.delenv("OPENDOC_API_KEYS", raising=False)
+        data = (_FIXTURES / "simple.pdf").read_bytes()
+        resp = app_client.post(
+            "/api/v1/documents",
+            files={"file": ("simple.pdf", data, "application/pdf")},
+            headers={"X-Workspace": "my_ws"},
+        )
+        assert resp.status_code == 202
+        doc_id = resp.json()["document_id"]
+        listing = app_client.get("/api/v1/documents", headers={"X-Workspace": "my_ws"})
+        assert doc_id in [item["document_id"] for item in listing.json()["items"]]
+        other = app_client.get("/api/v1/documents", headers={"X-Workspace": "other_ws"})
+        assert doc_id not in [item["document_id"] for item in other.json()["items"]]

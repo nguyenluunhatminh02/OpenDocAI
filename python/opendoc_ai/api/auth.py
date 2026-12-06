@@ -1,11 +1,15 @@
 """API-key authentication and workspace extraction.
 
 When the environment variable ``OPENDOC_API_KEY`` is set, every request must
-carry a matching ``X-API-Key`` header; otherwise the request is rejected with
-HTTP 401. When the variable is unset, the API is open (local / self-host mode).
+carry a matching ``X-API-Key`` header (or a key bound in
+``OPENDOC_API_KEYS``); otherwise the request is rejected with HTTP 401.
+When the variable is unset, the API is open (local / self-host mode).
 
-The ``X-Workspace`` header (default ``"default"``) is always extracted into
-``request.state.workspace`` so downstream handlers can scope their work.
+When auth is enabled, ``request.state.workspace`` / ``request.state.principal``
+are set from the resolved :class:`~opendoc_ai.api.authz.Principal` — never
+from the client-supplied ``X-Workspace`` header. The header is only honoured
+when auth is disabled (``request.state.workspace`` then defaults to
+``"default"``).
 
 Two integration shapes are provided:
 
@@ -22,6 +26,8 @@ from fastapi import HTTPException, Request, Security
 from fastapi.security.api_key import APIKeyHeader
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
+
+from opendoc_ai.api.authz import resolve_workspace
 
 API_KEY_ENV = "OPENDOC_API_KEY"
 API_KEY_HEADER_NAME = "X-API-Key"
@@ -74,18 +80,34 @@ class ApiKeyMiddleware(BaseHTTPMiddleware):
     """
 
     async def dispatch(self, request: Request, call_next):
+        # CORS preflights never carry X-API-Key. CORSMiddleware is normally
+        # outermost and short-circuits these, but keep this bypass so the
+        # middleware is safe standalone too. Never applies to GET/POST.
+        if request.method == "OPTIONS":
+            request.state.workspace = _workspace_from_request(request)
+            return await call_next(request)
         configured = _configured_api_key()
         if configured is not None:
-            provided = request.headers.get(API_KEY_HEADER_NAME, "")
-            if not provided or provided != configured:
+            # Auth is on: resolve the principal (key validation + workspace
+            # binding) and populate request.state from it. The client
+            # X-Workspace header is never trusted for authorization.
+            # resolve_workspace() rejects missing/unknown keys and a global
+            # key that is not bound in OPENDOC_API_KEYS with 401.
+            try:
+                principal = resolve_workspace(request)
+            except HTTPException as exc:
                 return JSONResponse(
-                    status_code=401,
+                    status_code=exc.status_code,
                     content={
-                        "code": "UNAUTHORIZED",
-                        "message": "invalid_or_missing_api_key",
+                        "code": "UNAUTHORIZED" if exc.status_code == 401 else "FORBIDDEN",
+                        "message": str(exc.detail),
                         "request_id": request.headers.get("x-request-id", ""),
                         "details": {},
                     },
                 )
-        request.state.workspace = _workspace_from_request(request)
+            request.state.workspace = principal.workspace
+            request.state.principal = principal
+        else:
+            # Auth disabled (local / self-host mode): honour X-Workspace.
+            request.state.workspace = _workspace_from_request(request)
         return await call_next(request)

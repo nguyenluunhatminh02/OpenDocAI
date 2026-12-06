@@ -5,12 +5,12 @@ import type { ChangeEvent, DragEvent, KeyboardEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
-// Inline fetch calls: lib/api.ts may be edited concurrently by another agent,
-// so this page only depends on the stable HTTP contract documented in
-// python/opendoc_ai/api/app.py (§13.2 two-step upload).
-const API_BASE = (
-  process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000'
-).replace(/\/+$/, '');
+// Inline fetch calls against the resolved API base. The base itself comes
+// from lib/api.ts: when NEXT_PUBLIC_API_PROXY is set it is the same-origin
+// /api/proxy path (server-side X-API-Key injection), otherwise the direct
+// API origin. Contract: python/opendoc_ai/api/app.py (§13.2 two-step upload).
+import { API_BASE } from '@/lib/api';
+
 const WORKSPACE = 'default';
 
 // Mirrors python/opendoc_ai/config.py: max_upload_bytes default (50 MiB).

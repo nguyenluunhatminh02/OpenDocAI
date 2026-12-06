@@ -94,9 +94,12 @@ def resolve_workspace(request: Request) -> Principal:
         if provided_key in key_registry:
             ws, role = key_registry[provided_key]
             return Principal(workspace=ws, role=role, api_key=provided_key)
-        header_ws = (request.headers.get(_WORKSPACE_HEADER) or "").strip()
-        workspace = header_ws or _DEFAULT_WORKSPACE
-        return Principal(workspace=workspace, role=_DEFAULT_ROLE, api_key=provided_key)
+        # The global key alone is no longer sufficient: it must also appear
+        # in the OPENDOC_API_KEYS registry to be bound to a workspace/role.
+        # Never fall back to the client-supplied X-Workspace header when
+        # authentication is enabled — that would let any key holder pick an
+        # arbitrary tenant.
+        raise HTTPException(status_code=401, detail="invalid_api_key")
 
     if provided_key in key_registry:
         ws, role = key_registry[provided_key]

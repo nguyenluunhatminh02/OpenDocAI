@@ -18,6 +18,7 @@ Plan §20.5 (backup/restore/DR) and §24.3 (release gate: restore drill).
 | [runbook-restore.md](runbook-restore.md) | Step-by-step restore of DB + object store, including re-enqueue of `queued`/`processing` runs. |
 | [reconcile-storage.md](reconcile-storage.md) | Sample reconcile script: dangling keys, orphan objects, checksum mismatches. |
 | [restore-drill-checklist.md](restore-drill-checklist.md) | Release-gate drill checklist (§24.3): restore within RTO, recreate a known document end-to-end. |
+| [migrations.md](migrations.md) | `create_all` vs `ensure_schema` semantics, how to add tables/columns safely, recommended Alembic adoption path. |
 
 ---
 
@@ -27,6 +28,8 @@ Plan §20.5 (backup/restore/DR) and §24.3 (release gate: restore drill).
   overview and quick reference.
 - [`docs/guides/postgres.md`](../guides/postgres.md) — PostgreSQL setup,
   migrations, operational notes.
+- Local `data/` tar helpers: [`scripts/backup.sh`](../../scripts/backup.sh)
+  and [`scripts/restore.sh`](../../scripts/restore.sh).
 
 ## Conventions
 

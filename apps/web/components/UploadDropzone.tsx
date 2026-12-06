@@ -3,6 +3,7 @@
 import { useState, useRef } from 'react';
 import type { DragEvent, ChangeEvent, KeyboardEvent } from 'react';
 import { useRouter } from 'next/navigation';
+import { API_BASE } from '@/lib/api';
 
 interface UploadDropzoneProps {
   workspace?: string;
@@ -23,8 +24,6 @@ export default function UploadDropzone({
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
-
-  const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:8000';
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();

@@ -461,27 +461,19 @@ Check:
 
 ### Browser uploads / status polling are blocked by CORS
 
-The API in `python/opendoc_ai/api/app.py` does not install
-`CORSMiddleware` by default. The home-page document list is fetched
-server-side (Next.js server -> API), so it is unaffected, but browser-initiated
-uploads from `apps/web/components/UploadDropzone.tsx` and the client-side
-status polling go directly from the browser to `http://localhost:8000`. If your
-browser blocks those, add CORS in a custom app module (do not edit `app.py` if
-you are working in parallel):
+`python/opendoc_ai/api/app.py` installs `CORSMiddleware` by default, so
+browser-initiated uploads and status polling from the Next.js app work
+out of the box. Allowed origins default to `http://localhost:3000`; override
+them with the `OPENDOC_CORS_ORIGINS` environment variable (comma-separated),
+for example:
 
-```python
-from fastapi.middleware.cors import CORSMiddleware
-from opendoc_ai.api.app import app
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+```bash
+export OPENDOC_CORS_ORIGINS="http://localhost:3000,http://127.0.0.1:3000"
 ```
 
-Then serve that module with uvicorn instead of `opendoc_ai.api.app:app`.
+If the browser still blocks a request, confirm the frontend origin is listed
+in `OPENDOC_CORS_ORIGINS` (origins are exact-match; no wildcards) and that
+the API was restarted after changing the variable.
 
 ### `sqlite3.OperationalError: database is locked`
 

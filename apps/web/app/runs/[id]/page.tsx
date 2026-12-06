@@ -18,8 +18,8 @@ import type {
   Page,
   Warning,
 } from '@/lib/types';
+import { API_BASE } from '@/lib/api';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? 'http://localhost:8000';
 const POLL_INTERVAL_MS = 1500;
 
 const TERMINAL_STATUSES = new Set([

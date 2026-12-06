@@ -72,6 +72,42 @@ def test_delete_document_soft_deletes(client):
     assert doc_id not in ids
 
 
+def test_get_document_after_delete_returns_404(client):
+    resp = _upload(client, "simple.pdf", workspace="ws_a")
+    doc_id = resp.json()["document_id"]
+
+    del_resp = client.delete(f"/api/v1/documents/{doc_id}", headers={"X-Workspace": "ws_a"})
+    assert del_resp.status_code == 200, del_resp.text
+
+    get_resp = client.get(f"/api/v1/documents/{doc_id}", headers={"X-Workspace": "ws_a"})
+    assert get_resp.status_code == 404
+    assert get_resp.json()["message"] == "document_not_found"
+
+
+def test_list_runs_after_delete_returns_404(client):
+    resp = _upload(client, "simple.pdf", workspace="ws_a")
+    doc_id = resp.json()["document_id"]
+
+    del_resp = client.delete(f"/api/v1/documents/{doc_id}", headers={"X-Workspace": "ws_a"})
+    assert del_resp.status_code == 200, del_resp.text
+
+    runs_resp = client.get(f"/api/v1/documents/{doc_id}/runs", headers={"X-Workspace": "ws_a"})
+    assert runs_resp.status_code == 404
+    assert runs_resp.json()["message"] == "document_not_found"
+
+
+def test_reprocess_after_delete_returns_404(client):
+    resp = _upload(client, "simple.pdf", workspace="ws_a")
+    doc_id = resp.json()["document_id"]
+
+    del_resp = client.delete(f"/api/v1/documents/{doc_id}", headers={"X-Workspace": "ws_a"})
+    assert del_resp.status_code == 200, del_resp.text
+
+    proc_resp = client.post(f"/api/v1/documents/{doc_id}/process", headers={"X-Workspace": "ws_a"})
+    assert proc_resp.status_code == 404
+    assert proc_resp.json()["message"] == "document_not_found"
+
+
 def test_delete_document_wrong_workspace(client):
     resp = _upload(client, "simple.pdf", workspace="ws_a")
     doc_id = resp.json()["document_id"]
