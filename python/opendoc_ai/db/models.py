@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -164,3 +165,64 @@ class UploadSession(Base):
     sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class FieldCorrection(Base):
+    """Human or automated field-level correction on a processing run (Phase 3).
+
+    Stores the old value (nullable — first-time fills have none) and the new
+    value so corrections are auditable without mutating ``processing_runs``.
+    """
+
+    __tablename__ = "field_corrections"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uuid("fc"))
+    run_id: Mapped[str] = mapped_column(ForeignKey("processing_runs.id"), index=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"))
+    field_name: Mapped[str] = mapped_column(String(255))
+    old_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    new_value: Mapped[str] = mapped_column(Text)
+    corrected_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RagChunk(Base):
+    """Retrieval chunk derived from a document (Phase 3 RAG).
+
+    ``element_ids_json``/``vector_json`` are JSON-as-text so the schema stays
+    portable across SQLite and PostgreSQL without a JSONB dependency.
+    """
+
+    __tablename__ = "rag_chunks"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uuid("chk"))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id"))
+    run_id: Mapped[str | None] = mapped_column(ForeignKey("processing_runs.id"), nullable=True)
+    chunk_index: Mapped[int] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
+    page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    element_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    vector_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class DocumentClassification(Base):
+    """Document-type classification result (Phase 3)."""
+
+    __tablename__ = "document_classifications"
+    __table_args__ = (
+        CheckConstraint(
+            "method IN ('rules', 'llm')",
+            name="ck_document_classifications_method",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _uuid("dc"))
+    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id"))
+    run_id: Mapped[str | None] = mapped_column(ForeignKey("processing_runs.id"), nullable=True)
+    doc_type: Mapped[str] = mapped_column(String(64))
+    confidence: Mapped[float] = mapped_column(Float)
+    method: Mapped[str] = mapped_column(String(16))
+    evidence_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

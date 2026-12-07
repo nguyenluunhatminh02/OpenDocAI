@@ -294,10 +294,139 @@ When deploying or upgrading OpenDoc AI, verify:
 
 ---
 
-## 7. References
+## 7. LLM and RAG Observability
+
+### 7.1 Current State
+
+**LLM extraction** (`extraction/llm_gate.py`, `extraction/llm_client.py`) and **RAG search** (`rag/store.py`, `rag/chunk.py`) currently emit **structured logging events only** — no Prometheus metrics are collected for these subsystems.
+
+This is a known gap. The sections below document what IS emitted via logs and suggest alerting strategies based on log patterns.
+
+### 7.2 Structured Log Events
+
+#### 7.2.1 LLM Extraction Events
+
+The LLM gate emits warning-level logs on failures:
+
+| Event Pattern | Level | Fields | Description |
+|---|---|---|---|
+| `"LLM extraction failed: ..."` | WARNING | `error_code="LLM_UNAVAILABLE"` | LLM request failed (timeout, HTTP error, parse error) |
+| `"LLM extraction unexpected error: ..."` | WARNING | `error_code="LLM_UNAVAILABLE"` | Unexpected exception during LLM extraction |
+
+**Log query examples:**
+
+```bash
+# Find all LLM failures in the last hour
+journalctl -u opendoc-ai --since "1 hour ago" | jq 'select(.message | contains("LLM extraction failed"))'
+
+# Count LLM_UNAVAILABLE errors by document
+journalctl -u opendoc-ai --since "1 hour ago" | jq 'select(.error_code == "LLM_UNAVAILABLE") | {document_id, processing_run_id}'
+
+# Track LLM success/failure rate via merged results
+journalctl -u opendoc-ai --since "1 hour ago" | jq 'select(.llm.status != null) | {document_id, status: .llm.status, fields: .llm.fields_extracted}'
+```
+
+**Note:** The LLM gate never logs document content or API keys. Error messages are sanitized and truncated to 200 characters.
+
+#### 7.2.2 RAG Search Events
+
+RAG operations (`rag/store.py`) do not emit structured logs. Search performance and hit rates are **not currently observable** via logs or metrics.
+
+#### 7.2.3 Document Classification Events
+
+Classification (`classify/document_class.py`) runs offline rules and does not emit logs. The optional LLM classification path (`classify_with_llm`) is a stub that raises `NotImplementedError` and is never invoked by the default pipeline.
+
+### 7.3 Suggested Alerts (Log-Based)
+
+Since LLM/RAG lack Prometheus metrics, alerting must be based on log aggregation (e.g., Loki, ELK, or simple grep-based monitoring).
+
+#### 7.3.1 LLM Unavailability Spike
+
+```yaml
+# Loki/LogQL example (adapt to your log aggregation system):
+- alert: OpenDocLlmUnavailableSpike
+  expr: |
+    sum(rate({service="opendoc-ai"} |= "LLM_UNAVAILABLE" [5m])) > 0.1
+  for: 5m
+  labels:
+    severity: warning
+  annotations:
+    summary: "LLM extraction failure rate is elevated"
+    description: "More than 6 LLM failures per minute over the last 5 minutes. Check LLM provider status, API key validity, and network connectivity."
+```
+
+**Manual check:**
+```bash
+# Count LLM failures in the last 5 minutes
+journalctl -u opendoc-ai --since "5 minutes ago" | grep -c "LLM_UNAVAILABLE"
+```
+
+#### 7.3.2 LLM Latency (Inferred from Job Duration)
+
+LLM extraction runs inside the worker pipeline. Elevated worker P95 duration (`opendoc_worker_duration_p95_ms`) may indicate LLM latency issues when LLM is enabled.
+
+```yaml
+- alert: OpenDocWorkerDurationP95HighWithLlm
+  expr: |
+    opendoc_worker_duration_p95_ms > 30000
+    and on() count({service="opendoc-ai"} |= "llm.status=success") > 0
+  for: 5m
+  labels:
+    severity: warning
+  annotations:
+    summary: "Worker P95 duration is high and LLM is active"
+    description: "P95 duration is {{ $value }}ms. LLM extraction may be contributing to latency. Check LLM provider latency and timeout settings."
+```
+
+### 7.4 Known Gaps
+
+The following observability gaps are known and should be addressed in future iterations:
+
+1. **No LLM request metrics:**
+   - Missing: `opendoc_llm_requests_total{status}` (counter for success/failure/timeout)
+   - Missing: `opendoc_llm_request_duration_seconds` (histogram for LLM API latency)
+   - Missing: `opendoc_llm_tokens_used_total{type}` (counter for prompt/completion tokens)
+
+2. **No RAG search metrics:**
+   - Missing: `opendoc_rag_searches_total{workspace_id}` (counter for search requests)
+   - Missing: `opendoc_rag_search_duration_seconds` (histogram for search latency)
+   - Missing: `opendoc_rag_hits_returned` (histogram for result count per search)
+   - Missing: `opendoc_rag_chunks_indexed_total{workspace_id}` (counter for chunk indexing)
+
+3. **No classification metrics:**
+   - Missing: `opendoc_classifications_total{doc_type,method}` (counter for classification events)
+   - Missing: `opendoc_classification_confidence` (histogram for confidence scores)
+
+4. **No LLM cost tracking:**
+   - Missing: token usage metrics for cost estimation
+   - Missing: per-workspace or per-document LLM usage aggregation
+
+### 7.5 Feature Flags and Defaults
+
+- **LLM extraction** is disabled by default. Enable via `OPENDOC_LLM_PROVIDER` environment variable. When unset, `maybe_llm_extract()` returns `None` and no LLM requests are made.
+- **RAG search** is always available (no feature flag). Workspace isolation is enforced at the database query level.
+- **LLM classification** is a stub and never invoked by the default pipeline.
+
+### 7.6 Security: What is NOT Logged
+
+The LLM modules enforce strict redaction:
+- API keys are never logged (redacted in error messages)
+- Document content is never logged (only metadata like `document_id`, `processing_run_id`)
+- Authorization headers are redacted
+- Response bodies are truncated to 200 characters
+
+See `extraction/llm_client.py` for the `_redact()` and `_sanitize_body()` implementations.
+
+---
+
+## 8. References
 
 - Master Plan §19.2: Prometheus-style `/metrics` endpoint
 - Master Plan §19.1: Structured JSON logging
 - [`api/metrics.py`](../../python/opendoc_ai/api/metrics.py) — API metrics registry
 - [`workers/prometheus_export.py`](../../python/opendoc_ai/workers/prometheus_export.py) — Worker metrics exporter
 - [`observability/logging.py`](../../python/opendoc_ai/observability/logging.py) — Structured logging module
+- [`extraction/llm_gate.py`](../../python/opendoc_ai/extraction/llm_gate.py) — LLM extraction gate
+- [`extraction/llm_client.py`](../../python/opendoc_ai/extraction/llm_client.py) — LLM HTTP client
+- [`rag/store.py`](../../python/opendoc_ai/rag/store.py) — RAG chunk storage and search
+- [`classify/document_class.py`](../../python/opendoc_ai/classify/document_class.py) — Document classification

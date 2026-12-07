@@ -4,12 +4,14 @@
     opendoc batch ./pdfs --out ./out
     opendoc validate document.pdf
     opendoc info document.pdf
+    opendoc eval --manifest manifest.json [--engine text|native-pdf] [--out report.json]
 """
 
 from __future__ import annotations
 
 import argparse
 import glob
+import json
 import sys
 import uuid
 from pathlib import Path
@@ -156,6 +158,90 @@ def _cmd_info(args: argparse.Namespace) -> int:
     return 0
 
 
+def _resolve_eval_engine(name: str):
+    """Return a callable ``path -> text`` for the requested eval engine.
+
+    Engines:
+        text    read a UTF-8 text file as-is (offline, no PDF dependency);
+        native-pdf  extract the PDF text layer via pymupdf (no OCR).
+    """
+    if name == "text":
+
+        def text_engine(path: str) -> str:
+            return Path(path).read_text(encoding="utf-8")
+
+        return text_engine
+
+    if name == "native-pdf":
+
+        def native_pdf_engine(path: str) -> str:
+            try:
+                import pymupdf
+            except ImportError as exc:  # pragma: no cover - env dependent
+                raise RuntimeError("pymupdf is required for the native-pdf engine") from exc
+            parts: list[str] = []
+            with pymupdf.open(path) as doc:
+                for page in doc:
+                    parts.append(page.get_text())
+            return "\n".join(parts)
+
+        return native_pdf_engine
+
+    raise ValueError(f"unknown engine: {name!r} (supported: text, native-pdf)")
+
+
+def _cmd_eval(args: argparse.Namespace) -> int:
+    """Run a CER/WER benchmark over a manifest of samples."""
+    from opendoc_ai.eval.runner import load_manifest, run_benchmark
+
+    manifest = Path(args.manifest)
+    if not manifest.is_file():
+        print(f"error: manifest not found: {manifest}", file=sys.stderr)
+        return 2
+
+    try:
+        samples = load_manifest(manifest, base_dir=args.base_dir)
+    except Exception as exc:
+        print(f"error: failed to load manifest: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+
+    if not samples:
+        print("error: manifest contains no samples", file=sys.stderr)
+        return 2
+
+    try:
+        engine = _resolve_eval_engine(args.engine)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    try:
+        report = run_benchmark(samples, engine)
+    except Exception as exc:
+        print(f"error: benchmark failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+
+    aggregate = report["aggregate"]
+    total = len(report["samples"])
+    failed = sum(1 for s in report["samples"] if s.get("error"))
+    print(f"samples:  {total}")
+    print(f"scored:   {aggregate['count']}")
+    print(f"failed:   {failed}")
+    print(f"mean_cer: {aggregate['mean_cer']:.4f}")
+    print(f"mean_wer: {aggregate['mean_wer']:.4f}")
+
+    if args.out:
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"wrote {out_path}")
+
+    # Non-zero only when every sample failed (or nothing scored).
+    if aggregate["count"] == 0:
+        return 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="opendoc", description="OpenDoc AI CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -178,6 +264,28 @@ def build_parser() -> argparse.ArgumentParser:
     info = sub.add_parser("info", help="Print page count, size, and sha256")
     info.add_argument("file", help="Path to inspect")
     info.set_defaults(func=_cmd_info)
+
+    eval_cmd = sub.add_parser(
+        "eval",
+        help="Run a CER/WER benchmark over a manifest of samples",
+    )
+    eval_cmd.add_argument(
+        "--manifest",
+        required=True,
+        help="Path to a JSON/JSONL manifest of {id, path, ground_truth_text} samples",
+    )
+    eval_cmd.add_argument(
+        "--engine",
+        default="text",
+        choices=("text", "native-pdf"),
+        help="Extraction engine (default: text — reads UTF-8 files as-is)",
+    )
+    eval_cmd.add_argument(
+        "--base-dir",
+        help="Base directory for resolving relative sample paths (default: manifest parent)",
+    )
+    eval_cmd.add_argument("--out", help="Write the full JSON report to this path")
+    eval_cmd.set_defaults(func=_cmd_eval)
 
     return parser
 

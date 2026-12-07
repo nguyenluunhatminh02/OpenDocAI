@@ -58,6 +58,21 @@ class Settings(BaseSettings):
     llm_max_tokens: int = 1024
     llm_temperature: float = 0.0
     llm_prompt_version: str = "kie-v1"
+    # Optional extra request headers for the LLM provider (rarely used).
+    llm_extra_headers: tuple[str, ...] = ()
+    # Version tag for instruction/prompt packaging (feature-flag marker).
+    llm_instruct_tag: str = "opendoc-llm-v1"
+
+    # Phase 3 — rule-based classification (no network)
+    classify_enabled: bool = True
+
+    # Phase 3 — RAG / QA retrieval limits
+    rag_top_k: int = 5
+    rag_max_chunks: int = 5000
+    qa_max_evidence: int = 8
+
+    # Phase 3 — feedback retention (days)
+    feedback_retention_days: int = 365
 
     # Rate limiting and storage quota (Master Plan §17.2)
     # 0 = unlimited. Enforced per process/worker (in-memory); multi-instance

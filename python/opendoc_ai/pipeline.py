@@ -553,8 +553,33 @@ def run_pipeline(
 
     # Optional KIE (default off; opt-in via OPENDOC_EXTRACT_SCHEMA).
     kie_result = _extract_kie(document)
-    if kie_result is not None:
-        artifacts["extraction"] = json.dumps(kie_result, ensure_ascii=False, indent=2).encode("utf-8")
+
+    # WIRE-1: optional LLM extraction gate. Feature-flagged by
+    # settings.llm_provider — when unset the gate returns None and nothing
+    # changes. The gate itself never raises, and we still guard the call so
+    # an LLM failure can never fail the run.
+    llm_result: dict | None = None
+    try:
+        from opendoc_ai.extraction.llm_gate import maybe_llm_extract
+
+        llm_result = maybe_llm_extract(settings, document, kie_result)
+    except Exception:
+        llm_result = None
+
+    if llm_result is not None:
+        # Merge dict (success or in-gate error status): keep a dedicated
+        # artifact for audit, and fold it into ``extraction`` so consumers
+        # see rule-based values plus LLM gap-fills (llm_gate merge rules).
+        artifacts["extraction_llm"] = json.dumps(
+            llm_result, ensure_ascii=False, indent=2
+        ).encode("utf-8")
+        artifacts["extraction"] = json.dumps(
+            llm_result, ensure_ascii=False, indent=2
+        ).encode("utf-8")
+    elif kie_result is not None:
+        artifacts["extraction"] = json.dumps(
+            kie_result, ensure_ascii=False, indent=2
+        ).encode("utf-8")
 
     artifacts["canonical_document"] = document.model_dump_json(indent=2).encode("utf-8")
     artifacts["manifest"] = json.dumps(

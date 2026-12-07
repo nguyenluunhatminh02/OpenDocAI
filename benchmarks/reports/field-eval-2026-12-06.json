@@ -1,0 +1,1348 @@
+{
+  "benchmark": "field-eval",
+  "generated_at": "2026-12-06T03:28:08.648924+00:00",
+  "date": "2026-12-06",
+  "mode": "kie",
+  "offline": true,
+  "datasets": {
+    "cord": {
+      "sample_count": 20,
+      "field_scores": {
+        "samples": 20,
+        "tp": 49,
+        "fp": 30,
+        "fn": 22,
+        "precision": 0.6203,
+        "recall": 0.6901,
+        "f1": 0.6533,
+        "exact_match_rate": 0.25,
+        "per_field": {
+          "address": {
+            "tp": 0,
+            "fp": 7,
+            "fn": 0,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "cash": {
+            "tp": 11,
+            "fp": 0,
+            "fn": 4,
+            "precision": 1.0,
+            "recall": 0.7333,
+            "f1": 0.8462
+          },
+          "change": {
+            "tp": 8,
+            "fp": 0,
+            "fn": 4,
+            "precision": 1.0,
+            "recall": 0.6667,
+            "f1": 0.8
+          },
+          "company": {
+            "tp": 0,
+            "fp": 20,
+            "fn": 0,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "discount": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 3,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "subtotal": {
+            "tp": 11,
+            "fp": 1,
+            "fn": 3,
+            "precision": 0.9167,
+            "recall": 0.7857,
+            "f1": 0.8462
+          },
+          "tax": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 5,
+            "precision": 1.0,
+            "recall": 0.375,
+            "f1": 0.5455
+          },
+          "total": {
+            "tp": 16,
+            "fp": 2,
+            "fn": 3,
+            "precision": 0.8889,
+            "recall": 0.8421,
+            "f1": 0.8649
+          }
+        }
+      }
+    },
+    "sroie": {
+      "sample_count": 20,
+      "field_scores": {
+        "samples": 20,
+        "tp": 58,
+        "fp": 19,
+        "fn": 22,
+        "precision": 0.7532,
+        "recall": 0.725,
+        "f1": 0.7389,
+        "exact_match_rate": 0.25,
+        "per_field": {
+          "address": {
+            "tp": 12,
+            "fp": 8,
+            "fn": 8,
+            "precision": 0.6,
+            "recall": 0.6,
+            "f1": 0.6
+          },
+          "company": {
+            "tp": 19,
+            "fp": 1,
+            "fn": 1,
+            "precision": 0.95,
+            "recall": 0.95,
+            "f1": 0.95
+          },
+          "date": {
+            "tp": 19,
+            "fp": 1,
+            "fn": 1,
+            "precision": 0.95,
+            "recall": 0.95,
+            "f1": 0.95
+          },
+          "total": {
+            "tp": 8,
+            "fp": 9,
+            "fn": 12,
+            "precision": 0.4706,
+            "recall": 0.4,
+            "f1": 0.4324
+          }
+        }
+      }
+    }
+  },
+  "field_scores": {
+    "samples": 40,
+    "tp": 107,
+    "fp": 49,
+    "fn": 44,
+    "precision": 0.6859,
+    "recall": 0.7086,
+    "f1": 0.6971,
+    "exact_match_rate": 0.25,
+    "per_field": {
+      "address": {
+        "tp": 12,
+        "fp": 15,
+        "fn": 8,
+        "precision": 0.4444,
+        "recall": 0.6,
+        "f1": 0.5106
+      },
+      "cash": {
+        "tp": 11,
+        "fp": 0,
+        "fn": 4,
+        "precision": 1.0,
+        "recall": 0.7333,
+        "f1": 0.8462
+      },
+      "change": {
+        "tp": 8,
+        "fp": 0,
+        "fn": 4,
+        "precision": 1.0,
+        "recall": 0.6667,
+        "f1": 0.8
+      },
+      "company": {
+        "tp": 19,
+        "fp": 21,
+        "fn": 1,
+        "precision": 0.475,
+        "recall": 0.95,
+        "f1": 0.6333
+      },
+      "date": {
+        "tp": 19,
+        "fp": 1,
+        "fn": 1,
+        "precision": 0.95,
+        "recall": 0.95,
+        "f1": 0.95
+      },
+      "discount": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 3,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "subtotal": {
+        "tp": 11,
+        "fp": 1,
+        "fn": 3,
+        "precision": 0.9167,
+        "recall": 0.7857,
+        "f1": 0.8462
+      },
+      "tax": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 5,
+        "precision": 1.0,
+        "recall": 0.375,
+        "f1": 0.5455
+      },
+      "total": {
+        "tp": 24,
+        "fp": 11,
+        "fn": 15,
+        "precision": 0.6857,
+        "recall": 0.6154,
+        "f1": 0.6486
+      }
+    }
+  },
+  "samples": [
+    {
+      "id": "cord_test_000",
+      "dataset": "cord",
+      "pred": {
+        "total": "60.000",
+        "subtotal": "60.000",
+        "tax": "5.455",
+        "company": "2 60.000 60.000",
+        "address": "901016 -TICKET CP EDC CIMB NIAGA No: xx7730 60.000"
+      },
+      "gold": {
+        "total": "60.000",
+        "subtotal": "60.000",
+        "tax": "5.455",
+        "discount": "-60.000"
+      },
+      "tp": 3,
+      "fp": 2,
+      "fn": 1,
+      "precision": 0.6,
+      "recall": 0.75,
+      "f1": 0.6667,
+      "field_matches": {
+        "address": false,
+        "company": false,
+        "discount": false,
+        "subtotal": true,
+        "tax": true,
+        "total": true
+      }
+    },
+    {
+      "id": "cord_test_001",
+      "dataset": "cord",
+      "pred": {
+        "total": "91000",
+        "cash": "91000",
+        "company": "Y.B.BAT 46000",
+        "address": "J.STB PROMO 17500 Y.B.BAT 46000 Y.BASO PROM 27500 TOTAL 91000 CASH 91000"
+      },
+      "gold": {
+        "total": "91000",
+        "cash": "91000"
+      },
+      "tp": 2,
+      "fp": 2,
+      "fn": 0,
+      "precision": 0.5,
+      "recall": 1.0,
+      "f1": 0.6667,
+      "field_matches": {
+        "address": false,
+        "cash": true,
+        "company": false,
+        "total": true
+      }
+    },
+    {
+      "id": "cord_test_002",
+      "dataset": "cord",
+      "pred": {
+        "subtotal": "28,000",
+        "cash": "100,000",
+        "change": "72,000",
+        "company": "COCONUT JELLY ( L ) 4,000",
+        "total": "1"
+      },
+      "gold": {
+        "total": "28,000",
+        "cash": "100,000",
+        "change": "72,000",
+        "subtotal": "28,000"
+      },
+      "tp": 3,
+      "fp": 2,
+      "fn": 1,
+      "precision": 0.6,
+      "recall": 0.75,
+      "f1": 0.6667,
+      "field_matches": {
+        "cash": true,
+        "change": true,
+        "company": false,
+        "subtotal": true,
+        "total": false
+      }
+    },
+    {
+      "id": "cord_test_003",
+      "dataset": "cord",
+      "pred": {
+        "total": "11,000",
+        "company": "11,000",
+        "address": "1X @11000"
+      },
+      "gold": {
+        "total": "11,000",
+        "cash": "11,000",
+        "subtotal": "11,000"
+      },
+      "tp": 1,
+      "fp": 2,
+      "fn": 2,
+      "precision": 0.3333,
+      "recall": 0.3333,
+      "f1": 0.3333,
+      "field_matches": {
+        "address": false,
+        "cash": false,
+        "company": false,
+        "subtotal": false,
+        "total": true
+      }
+    },
+    {
+      "id": "cord_test_004",
+      "dataset": "cord",
+      "pred": {
+        "total": "174,600",
+        "subtotal": "194,000",
+        "cash": "200,000",
+        "change": "25,400",
+        "company": "2 82,000"
+      },
+      "gold": {
+        "total": "174,600",
+        "cash": "200,000",
+        "change": "25,400",
+        "subtotal": "194,000",
+        "discount": "19,400"
+      },
+      "tp": 4,
+      "fp": 1,
+      "fn": 1,
+      "precision": 0.8,
+      "recall": 0.8,
+      "f1": 0.8,
+      "field_matches": {
+        "cash": true,
+        "change": true,
+        "company": false,
+        "discount": false,
+        "subtotal": true,
+        "total": true
+      }
+    },
+    {
+      "id": "cord_test_005",
+      "dataset": "cord",
+      "pred": {
+        "total": "31.000",
+        "subtotal": "28.182",
+        "cash": "31.000",
+        "company": "ITEMS 1.00"
+      },
+      "gold": {
+        "total": "31.000",
+        "cash": "31.000",
+        "subtotal": "28.182",
+        "tax": "2.818"
+      },
+      "tp": 3,
+      "fp": 1,
+      "fn": 1,
+      "precision": 0.75,
+      "recall": 0.75,
+      "f1": 0.75,
+      "field_matches": {
+        "cash": true,
+        "company": false,
+        "subtotal": true,
+        "tax": false,
+        "total": true
+      }
+    },
+    {
+      "id": "cord_test_006",
+      "dataset": "cord",
+      "pred": {
+        "total": "46,000",
+        "cash": "50,000",
+        "change": "4,000",
+        "company": "2 CHOCO CUS ARD PASTRY 24,000"
+      },
+      "gold": {
+        "total": "46,000",
+        "cash": "50,000",
+        "change": "4,000"
+      },
+      "tp": 3,
+      "fp": 1,
+      "fn": 0,
+      "precision": 0.75,
+      "recall": 1.0,
+      "f1": 0.8571,
+      "field_matches": {
+        "cash": true,
+        "change": true,
+        "company": false,
+        "total": true
+      }
+    },
+    {
+      "id": "cord_test_007",
+      "dataset": "cord",
+      "pred": {
+        "total": "111,000",
+        "subtotal": "100,909",
+        "cash": "111,000",
+        "company": "ADD CHICKEN BOX 909"
+      },
+      "gold": {
+        "total": "111,000",
+        "cash": "Rp. 111,000",
+        "subtotal": "100,909",
+        "tax": "10,091"
+      },
+      "tp": 3,
+      "fp": 1,
+      "fn": 1,
+      "precision": 0.75,
+      "recall": 0.75,
+      "f1": 0.75,
+      "field_matches": {
+        "cash": true,
+        "company": false,
+        "subtotal": true,
+        "tax": false,
+        "total": true
+      }
+    },
+    {
+      "id": "cord_test_008",
+      "dataset": "cord",
+      "pred": {
+        "total": "50,000",
+        "subtotal": "45,455",
+        "company": "1 COOKIE DOH SAUCES 0"
+      },
+      "gold": {
+        "total": "50,000",
+        "subtotal": "45,455",
+        "tax": "4,545"
+      },
+      "tp": 2,
+      "fp": 1,
+      "fn": 1,
+      "precision": 0.6667,
+      "recall": 0.6667,
+      "f1": 0.6667,
+      "field_matches": {
+        "company": false,
+        "subtotal": true,
+        "tax": false,
+        "total": true
+      }
+    },
+    {
+      "id": "cord_test_009",
+      "dataset": "cord",
+      "pred": {
+        "subtotal": "36000",
+        "company": "36000 36000",
+        "total": "36000",
+        "address": "36000 36000 Sub Total 36000 Tunai 50000 Kembalian 14000"
+      },
+      "gold": {
+        "cash": "50000",
+        "change": "14000",
+        "subtotal": "36000"
+      },
+      "tp": 1,
+      "fp": 3,
+      "fn": 2,
+      "precision": 0.25,
+      "recall": 0.3333,
+      "f1": 0.2857,
+      "field_matches": {
+        "address": false,
+        "cash": false,
+        "change": false,
+        "company": false,
+        "subtotal": true,
+        "total": false
+      }
+    },
+    {
+      "id": "cord_test_010",
+      "dataset": "cord",
+      "pred": {
+        "total": "17,000",
+        "subtotal": "17,000",
+        "cash": "20,000",
+        "change": "3,000",
+        "company": "1 x 17,000 17,000"
+      },
+      "gold": {
+        "total": "17,000",
+        "cash": "20,000",
+        "change": "3,000",
+        "subtotal": "17,000"
+      },
+      "tp": 4,
+      "fp": 1,
+      "fn": 0,
+      "precision": 0.8,
+      "recall": 1.0,
+      "f1": 0.8889,
+      "field_matches": {
+        "cash": true,
+        "change": true,
+        "company": false,
+        "subtotal": true,
+        "total": true
+      }
+    },
+    {
+      "id": "cord_test_011",
+      "dataset": "cord",
+      "pred": {
+        "total": "230,000",
+        "cash": "230,000",
+        "change": "0",
+        "company": "1"
+      },
+      "gold": {
+        "total": "230,000",
+        "cash": "230,000",
+        "change": "0"
+      },
+      "tp": 3,
+      "fp": 1,
+      "fn": 0,
+      "precision": 0.75,
+      "recall": 1.0,
+      "f1": 0.8571,
+      "field_matches": {
+        "cash": true,
+        "change": true,
+        "company": false,
+        "total": true
+      }
+    },
+    {
+      "id": "cord_test_012",
+      "dataset": "cord",
+      "pred": {
+        "total": "120,000",
+        "company": "1 @120,000 0% 120,000",
+        "address": "0571-1854 BLUS WANITA 1002-0060 SHOPPING"
+      },
+      "gold": {
+        "total": "120,000",
+        "change": "0"
+      },
+      "tp": 1,
+      "fp": 2,
+      "fn": 1,
+      "precision": 0.3333,
+      "recall": 0.5,
+      "f1": 0.4,
+      "field_matches": {
+        "address": false,
+        "change": false,
+        "company": false,
+        "total": true
+      }
+    },
+    {
+      "id": "cord_test_013",
+      "dataset": "cord",
+      "pred": {
+        "total": "51.300",
+        "tax": "4.664",
+        "company": "A.MINERAL GELAS 1 3,000 3,000"
+      },
+      "gold": {
+        "total": "51.300",
+        "cash": "52.000",
+        "change": "700",
+        "subtotal": "46.636 46.636",
+        "tax": "4.664"
+      },
+      "tp": 2,
+      "fp": 1,
+      "fn": 3,
+      "precision": 0.6667,
+      "recall": 0.4,
+      "f1": 0.5,
+      "field_matches": {
+        "cash": false,
+        "change": false,
+        "company": false,
+        "subtotal": false,
+        "tax": true,
+        "total": true
+      }
+    },
+    {
+      "id": "cord_test_014",
+      "dataset": "cord",
+      "pred": {
+        "total": "281,435",
+        "subtotal": "238,000",
+        "cash": "200,000",
+        "change": "18,565",
+        "company": "1 Chicken Baked Rice 55,000"
+      },
+      "gold": {
+        "total": "281,435",
+        "cash": "200,000",
+        "change": "18,565",
+        "subtotal": "238,000",
+        "tax": "25,585"
+      },
+      "tp": 4,
+      "fp": 1,
+      "fn": 1,
+      "precision": 0.8,
+      "recall": 0.8,
+      "f1": 0.8,
+      "field_matches": {
+        "cash": true,
+        "change": true,
+        "company": false,
+        "subtotal": true,
+        "tax": false,
+        "total": true
+      }
+    },
+    {
+      "id": "cord_test_015",
+      "dataset": "cord",
+      "pred": {
+        "total": "63.000",
+        "cash": "70.000",
+        "change": "7.000",
+        "company": "1 Caramel Small 38.000"
+      },
+      "gold": {
+        "total": "63.000",
+        "cash": "70.000",
+        "change": "7.000"
+      },
+      "tp": 3,
+      "fp": 1,
+      "fn": 0,
+      "precision": 0.75,
+      "recall": 1.0,
+      "f1": 0.8571,
+      "field_matches": {
+        "cash": true,
+        "change": true,
+        "company": false,
+        "total": true
+      }
+    },
+    {
+      "id": "cord_test_016",
+      "dataset": "cord",
+      "pred": {
+        "total": "70,000",
+        "subtotal": "63,636",
+        "cash": "100,000",
+        "change": "30,000",
+        "company": "1 LONGAN 0"
+      },
+      "gold": {
+        "total": "70,000",
+        "cash": "100,000",
+        "change": "30,000",
+        "subtotal": "63,636",
+        "tax": "6,364"
+      },
+      "tp": 4,
+      "fp": 1,
+      "fn": 1,
+      "precision": 0.8,
+      "recall": 0.8,
+      "f1": 0.8,
+      "field_matches": {
+        "cash": true,
+        "change": true,
+        "company": false,
+        "subtotal": true,
+        "tax": false,
+        "total": true
+      }
+    },
+    {
+      "id": "cord_test_017",
+      "dataset": "cord",
+      "pred": {
+        "total": "91,000",
+        "subtotal": "91,000",
+        "company": "Mozarella Hot 2 38,000"
+      },
+      "gold": {
+        "total": "91,000",
+        "subtotal": "91,000",
+        "discount": "(0)"
+      },
+      "tp": 2,
+      "fp": 1,
+      "fn": 1,
+      "precision": 0.6667,
+      "recall": 0.6667,
+      "f1": 0.6667,
+      "field_matches": {
+        "company": false,
+        "discount": false,
+        "subtotal": true,
+        "total": true
+      }
+    },
+    {
+      "id": "cord_test_018",
+      "dataset": "cord",
+      "pred": {
+        "subtotal": "156000",
+        "company": "156000",
+        "address": "Propolis Cair 1 156000 156000 Sub Tofal 156000 Tunai 156000"
+      },
+      "gold": {
+        "total": "156000",
+        "cash": "156000",
+        "change": "Rp. 0"
+      },
+      "tp": 0,
+      "fp": 3,
+      "fn": 3,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "field_matches": {
+        "address": false,
+        "cash": false,
+        "change": false,
+        "company": false,
+        "subtotal": false,
+        "total": false
+      }
+    },
+    {
+      "id": "cord_test_019",
+      "dataset": "cord",
+      "pred": {
+        "tax": "16000",
+        "company": "10 AMBUSH CHS BUR 100000",
+        "address": "4 AMBUSH DBL CHS 60000 10 AMBUSH CHS BUR 100000 NET SALES 160000 TAX 16000 AMOUNT DUE 176000"
+      },
+      "gold": {
+        "total": "176000",
+        "subtotal": "160000",
+        "tax": "16000"
+      },
+      "tp": 1,
+      "fp": 2,
+      "fn": 2,
+      "precision": 0.3333,
+      "recall": 0.3333,
+      "f1": 0.3333,
+      "field_matches": {
+        "address": false,
+        "company": false,
+        "subtotal": false,
+        "tax": true,
+        "total": false
+      }
+    },
+    {
+      "id": "sroie_train_000",
+      "dataset": "sroie",
+      "pred": {
+        "date": "25/12/2018",
+        "company": "BOOK TA .K(TAMAN DAYA) SDN BHD",
+        "address": "BOOK TA .K(TAMAN DAYA) SDN BHD 789417-W NO.53 55,57 & 59, JALAN SAGU 18, TAMAN DAYA, 81100 JOHOR BAHRU, JOHOR. DOCUMENT NO : TD01167104 25/12/2018 8:13:39 PM 9556939040116"
+      },
+      "gold": {
+        "company": "BOOK TA .K(TAMAN DAYA) SDN BHD",
+        "address": "NO.53 55,57 & 59, JALAN SAGU 18, TAMAN DAYA, 81100 JOHOR BAHRU,",
+        "date": "25/12/2018 8:13:39 PM",
+        "total": "9.00"
+      },
+      "tp": 3,
+      "fp": 0,
+      "fn": 1,
+      "precision": 1.0,
+      "recall": 0.75,
+      "f1": 0.8571,
+      "field_matches": {
+        "address": true,
+        "company": true,
+        "date": true,
+        "total": false
+      }
+    },
+    {
+      "id": "sroie_train_001",
+      "dataset": "sroie",
+      "pred": {
+        "total": "60.31",
+        "date": "19/10/2018",
+        "company": "INDAH GIFT & HOME DECO",
+        "address": "27,JALAN DEDAP 13, TAMAN JOHOR JAYA, 81100 JOHOR BAHRU,JOHOR. TEL:07-3507405 FAX:07-3558160 19/10/2018 20:49:59 #01 LOCATION/SP: 05 /0531 MB: MO26588 ROOM NO: 01 050100035279 88888 62483"
+      },
+      "gold": {
+        "company": "INDAH GIFT & HOME DECO",
+        "address": "27,JALAN DEDAP 13, TAMAN JOHOR JAYA, 81100 JOHOR BAHRU,JOHOR.",
+        "date": "19/10/2018 20:49:59 #01",
+        "total": "60.30"
+      },
+      "tp": 3,
+      "fp": 1,
+      "fn": 1,
+      "precision": 0.75,
+      "recall": 0.75,
+      "f1": 0.75,
+      "field_matches": {
+        "address": true,
+        "company": true,
+        "date": true,
+        "total": false
+      }
+    },
+    {
+      "id": "sroie_train_002",
+      "dataset": "sroie",
+      "pred": {
+        "total": "33.90",
+        "date": "12-01-19",
+        "company": "MR D.I.Y. (JOHOR) SDN BHD",
+        "address": "MR D.I.Y. (JOHOR) SDN BHD (CO.REG : 933109-X) LOT 1851-A & 1851-B, JALAN KPB 6, KAWASAN PERINDUSTRIAN BALAKONG, 43300 SERI KEMBANGAN, SELANGOR 8970669 9066468 9557031100236 6935818350846 T4 R000027830 STRICTLY NO CASH REFUND."
+      },
+      "gold": {
+        "company": "MR D.I.Y. (JOHOR) SDN BHD",
+        "address": "LOT 1851-A & 1851-B, JALAN KPB 6, KAWASAN PERINDUSTRIAN BALAKONG, 43300 SERI KEMBANGAN, SELANGOR (MR DIY TESCO TERBAU)",
+        "date": "12-01-19 21:13 SH01 ZK09",
+        "total": "RM 33.90"
+      },
+      "tp": 3,
+      "fp": 1,
+      "fn": 1,
+      "precision": 0.75,
+      "recall": 0.75,
+      "f1": 0.75,
+      "field_matches": {
+        "address": false,
+        "company": true,
+        "date": true,
+        "total": true
+      }
+    },
+    {
+      "id": "sroie_train_003",
+      "dataset": "sroie",
+      "pred": {
+        "total": "80.91",
+        "date": "25/12/2018",
+        "company": "YONGFATT ENTERPRISE",
+        "address": "(JM0517726) NO 122.124 JALAN DEDAP 13 81100 JOHOR BAHRU TEL 07-3523888 GST ID: 000849813504 DOC NO CS00031663 25/12/2018 E8318"
+      },
+      "gold": {
+        "company": "YONGFATT ENTERPRISE",
+        "address": "NO 122.124 JALAN DEDAP 13 81100 JOHOR BAHRU",
+        "date": "25/12/2018",
+        "total": "80.90"
+      },
+      "tp": 3,
+      "fp": 1,
+      "fn": 1,
+      "precision": 0.75,
+      "recall": 0.75,
+      "f1": 0.75,
+      "field_matches": {
+        "address": true,
+        "company": true,
+        "date": true,
+        "total": false
+      }
+    },
+    {
+      "id": "sroie_train_004",
+      "dataset": "sroie",
+      "pred": {
+        "total": "30.90",
+        "date": "18-11-18",
+        "company": "MR D.I.Y. (M) SDN BHD",
+        "address": "(CO. RFG : 860671-D) LOT 1851-A & 1851-B, JALAN KPB 6, KAWASAN PERINDUSTRIAN BALAKONG, 43300 SERI KEMBANGAN, SELANGOR KILAT AUTO ECO WASH & SHINE ES1000 1L 9555916500133 KILAT' ECO AUTO WASH &WAX EW-1000-1L 9555916500126 WD40 27ML MOO 2572 079567600084 9555651400385 HANDKERCHIEF 71386#2PCS 9090822 T2 R000002902 STRICTLY NO CASH REFUND."
+      },
+      "gold": {
+        "company": "MR D.I.Y. (M) SDN BHD",
+        "address": "LOT 1851-A & 1851-B, JALAN KPB 6, KAWASAN PERINDUSTRIAN BALAKONG, 43300 SERI KEMBANGAN, SELANGOR (TESCO PUTRA NILAI)",
+        "date": "18-11-18 13 : 58 SH01 ZI53",
+        "total": "RM 30.90"
+      },
+      "tp": 3,
+      "fp": 1,
+      "fn": 1,
+      "precision": 0.75,
+      "recall": 0.75,
+      "f1": 0.75,
+      "field_matches": {
+        "address": false,
+        "company": true,
+        "date": true,
+        "total": true
+      }
+    },
+    {
+      "id": "sroie_train_005",
+      "dataset": "sroie",
+      "pred": {
+        "total": "31.00",
+        "date": "09/01/2019",
+        "company": "ABC HO TRADING",
+        "address": "NO.2&4,JALAN HARMONI 3/2, TAMAN DESA HARMONI. 81100 JOHOR BAHRU JOHOR 07-355 2616 01-143008 09/01/2019 8:01:11 PM"
+      },
+      "gold": {
+        "company": "ABC HO TRADING",
+        "address": "NO.2&4,JALAN HARMONI 3/2, TAMAN DESA HARMONI. 81100 JOHOR BAHRU JOHOR",
+        "date": "09/01/2019 8:01:11 PM",
+        "total": "31.00"
+      },
+      "tp": 4,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "field_matches": {
+        "address": true,
+        "company": true,
+        "date": true,
+        "total": true
+      }
+    },
+    {
+      "id": "sroie_train_006",
+      "dataset": "sroie",
+      "pred": {
+        "total": "0.00",
+        "date": "11/01/2019",
+        "company": "SOON HUAT MACHINERY ENTERPRISE",
+        "address": "(JM0352019-K) NO.53 JALAN PUTRA 1, TAMAN SRIPUTRA, 81200 JOHOR BAHRU JOHOR TEL : 07-5547360 / 016-7993391 FAX : 07-5624059 SOONHUAT2000@HOTMAIL.COM GST ID : 002116837376 DOC NO. : CS00004040 DATE: 11/01/2019 1072 70549 1071 70791 70637 1643 70197 70561"
+      },
+      "gold": {
+        "company": "SOON HUAT MACHINERY ENTERPRISE",
+        "address": "NO.53 JALAN PUTRA 1, TAMAN SRIPUTRA, 81200 JOHOR BAHRU JOHOR",
+        "date": "DATE: 11/01/2019",
+        "total": "327.00"
+      },
+      "tp": 3,
+      "fp": 1,
+      "fn": 1,
+      "precision": 0.75,
+      "recall": 0.75,
+      "f1": 0.75,
+      "field_matches": {
+        "address": true,
+        "company": true,
+        "date": true,
+        "total": false
+      }
+    },
+    {
+      "id": "sroie_train_007",
+      "dataset": "sroie",
+      "pred": {
+        "total": "20.00",
+        "date": "23-01-2019",
+        "company": "S.H.H. MOTOR (SUNGAI RENGIT) SDN. BHD.",
+        "address": "(801580-T) NO. 343, JALAN KURAU, SUNGAI RENGIT, 81620 PENGERANG, JOHOR. TEL: 07-8263254 FAX: 07-8266888 4132 23-01-2019 13:14:15 PM, PRINT BY: ROOT TOKEN NO: 0, STATION ID: A1, PID: POS INVOICE NO: 22497"
+      },
+      "gold": {
+        "company": "S.H.H. MOTOR (SUNGAI RENGIT) SDN. BHD.",
+        "address": "NO. 343, JALAN KURAU, SUNGAI RENGIT, 81620 PENGERANG, JOHOR.",
+        "date": "23-01-2019 13:14:15 PM, PRINT BY: ROOT",
+        "total": "20.00"
+      },
+      "tp": 4,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "field_matches": {
+        "address": true,
+        "company": true,
+        "date": true,
+        "total": true
+      }
+    },
+    {
+      "id": "sroie_train_008",
+      "dataset": "sroie",
+      "pred": {
+        "total": "106.10",
+        "date": "12/02/2018",
+        "company": "GOGIANT ENGINEERING (M) SDN BHD",
+        "address": "JM0325955-V NO.59 JALAN PERMAS 9/5 81760 JOHOR BAHRU TEL : 07-386 7524 FAX : 07-386 3793 GST NO: 000800589824 RECEIPT#: CS00082662 DATE: 12/02/2018 8239 9555075109147 9744 12525 2016"
+      },
+      "gold": {
+        "company": "PERNIAGAAN ZHENG HUI",
+        "address": "NO.59 JALAN PERMAS 9/5 BANDAR BARU PERMAS JAYA 81760 JOHOR BAHRU",
+        "date": "DATE: 12/02/2018",
+        "total": "112.45"
+      },
+      "tp": 1,
+      "fp": 3,
+      "fn": 3,
+      "precision": 0.25,
+      "recall": 0.25,
+      "f1": 0.25,
+      "field_matches": {
+        "address": false,
+        "company": false,
+        "date": true,
+        "total": false
+      }
+    },
+    {
+      "id": "sroie_train_009",
+      "dataset": "sroie",
+      "pred": {
+        "total": "11.00",
+        "date": "18/01/2018",
+        "company": "GERBANG ALAF RESTAURANTS SDN BHD",
+        "address": "1950 (65351-M) NO.3, JALAN SS21/39,47400 PETALING JAYA SELANGOR (GST ID NO: 000504664064) MCDONALD'S BHP TAMAN MELAWATI(#328) TEL NO. 03-4162-2318 INV# 003281900229170 ORD #50 -REG #19- 18/01/2018 10:27:03 CUSTOMER SERVICE HOTLINE : 03-2726-5600"
+      },
+      "gold": {
+        "company": "GERBANG ALAF RESTAURANTS SDN BHD",
+        "address": "LEVEL 6, BANGUNAN TH, DAMANSARA UPTOWN3 NO.3, JALAN SS21/39,47400 PETALING JAYA SELANGOR",
+        "date": "ORD #50 -REG #19- 18/01/2018 10:27:03",
+        "total": "26.60"
+      },
+      "tp": 2,
+      "fp": 2,
+      "fn": 2,
+      "precision": 0.5,
+      "recall": 0.5,
+      "f1": 0.5,
+      "field_matches": {
+        "address": false,
+        "company": true,
+        "date": true,
+        "total": false
+      }
+    },
+    {
+      "id": "sroie_train_010",
+      "dataset": "sroie",
+      "pred": {
+        "total": "14.10",
+        "date": "29-12-2017",
+        "company": "SAM SAM TRADING CO",
+        "address": "(742016-W) 67,JLN MEWAH 25/63 TMN SRI MUDA, 40400 SHAH ALAM. TEL/FAX : 03-51213881 GST NO: 001006288896 9557368063013 INV:R000721136 NO. QTY: 2 NO. ITEMS: 29-12-2017"
+      },
+      "gold": {
+        "company": "SAM SAM TRADING CO",
+        "address": "67,JLN MEWAH 25/63 TMN SRI MUDA, 40400 SHAH ALAM.",
+        "date": "29-12-2017",
+        "total": "RM 14.10"
+      },
+      "tp": 4,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "field_matches": {
+        "address": true,
+        "company": true,
+        "date": true,
+        "total": true
+      }
+    },
+    {
+      "id": "sroie_train_011",
+      "dataset": "sroie",
+      "pred": {
+        "total": "15.00",
+        "date": "15/06/2017",
+        "company": "AIK HUAT HARDWARE",
+        "address": "822737-X NO. 17-G, JALAN SETIA INDAH SEKSYEN U13, 40170 SHAH ALAM, TEL: 012 - 6651783 FAX: 03 - 33623608 GST NO: 000394528768 RECEIPT #: CSP0393921 DATE: 15/06/2017 2000160000024"
+      },
+      "gold": {
+        "company": "AIK HUAT HARDWARE ENTERPRISE (SETIA ALAM) SDN BHD",
+        "address": "NO. 17-G, JALAN SETIA INDAH (X) U13/X, SETIA ALAM, SEKSYEN U13, 40170 SHAH ALAM,",
+        "date": "RECEIPT #: CSP0393921 DATE: 15/06/2017",
+        "total": "15.00"
+      },
+      "tp": 3,
+      "fp": 1,
+      "fn": 1,
+      "precision": 0.75,
+      "recall": 0.75,
+      "f1": 0.75,
+      "field_matches": {
+        "address": false,
+        "company": true,
+        "date": true,
+        "total": true
+      }
+    },
+    {
+      "id": "sroie_train_012",
+      "dataset": "sroie",
+      "pred": {
+        "total": "1",
+        "date": "22/12/2017",
+        "company": "HOME MASTER HARDWARE &",
+        "address": "NO.113G & 115G, JALAN SETIA GEMBILANG 40170 BANDAR SETIA ALAM, SELANGOR. COMPANY REG NO. :SA03711551-P GST REG NO. :001637511168 INVOLCE NO.: 22/12/2017 14:03 CS 67832"
+      },
+      "gold": {
+        "company": "HOME MASTER HARDWARE & ELECTRICAL",
+        "address": "NO.113G & 115G, JALAN SETIA GEMBILANG U13/BG BANDAR SETIA ALAM, 40170 BANDAR SETIA ALAM, SELANGOR.",
+        "date": "22/12/2017 14:03",
+        "total": "15.90"
+      },
+      "tp": 2,
+      "fp": 2,
+      "fn": 2,
+      "precision": 0.5,
+      "recall": 0.5,
+      "f1": 0.5,
+      "field_matches": {
+        "address": false,
+        "company": true,
+        "date": true,
+        "total": false
+      }
+    },
+    {
+      "id": "sroie_train_013",
+      "dataset": "sroie",
+      "pred": {
+        "date": "2017-12-28",
+        "company": "RESTORAN HASSANBISTRO",
+        "total": "6",
+        "address": "NO.2-1-1 JALAN SETIA PRIMA Q U 13/Q SETIA ALAM 40170 SELANGOR 2017-12-28 22:17PM BILL NO : C1-0170778 : 12/28/2017 10:17:32 PM"
+      },
+      "gold": {
+        "company": "RESTORAN HASSANBISTRO",
+        "address": "NO.2-1-1 JALAN SETIA PRIMA Q U 13/Q SETIA ALAM 40170 SHAH ALAM SELANGOR",
+        "date": ": 12/28/2017 10:17:32 PM",
+        "total": "15.00"
+      },
+      "tp": 1,
+      "fp": 3,
+      "fn": 3,
+      "precision": 0.25,
+      "recall": 0.25,
+      "f1": 0.25,
+      "field_matches": {
+        "address": false,
+        "company": true,
+        "date": false,
+        "total": false
+      }
+    },
+    {
+      "id": "sroie_train_014",
+      "dataset": "sroie",
+      "pred": {
+        "total": "31.03",
+        "date": "22/12/2017",
+        "company": "ASIA MART",
+        "address": "(SA0264195-T) NO.23 BATU 10, TAMAN SENTOSA, JALAN KAPAR, 42200 KLANG, SELANGOR. GST ID : 001609584640 DOC NO : CS02070163 DATE: 22/12/2017 9556641320027 9556231110045 9556127101331 8850199320722 8850199320722 8888002188511 8888002188511 9556145026 955657031213"
+      },
+      "gold": {
+        "company": "ASIA MART",
+        "address": "NO.23 BATU 10, TAMAN SENTOSA, JALAN KAPAR, 42200 KLANG, SELANGOR.",
+        "date": "DATE: 22/12/2017",
+        "total": "32.70"
+      },
+      "tp": 3,
+      "fp": 1,
+      "fn": 1,
+      "precision": 0.75,
+      "recall": 0.75,
+      "f1": 0.75,
+      "field_matches": {
+        "address": true,
+        "company": true,
+        "date": true,
+        "total": false
+      }
+    },
+    {
+      "id": "sroie_train_015",
+      "dataset": "sroie",
+      "pred": {
+        "total": "1",
+        "date": "22/12/2017",
+        "company": "HOME MASTER HARDWARE &",
+        "address": "NO.113G & 115G, JALAN SETIA GEMBILANG 40170 BANDAR SETIA ALAM, SELANGOR. COMPANY REG NO.:SA03711551-P GST REG NO.:001637511168 INVOICE NO.: CS 67832 22/12/2017 14:03"
+      },
+      "gold": {
+        "company": "HOME MASTER HARDWARE & ELECTRICAL",
+        "address": "NO.113G & 115G, JALAN SETIA GEMBILANG U13/BG BANDAR SETIA ALAM, 40170 BANDAR SETIA ALAM, SELANGOR.",
+        "date": "22/12/2017 14:03",
+        "total": "15.90"
+      },
+      "tp": 2,
+      "fp": 2,
+      "fn": 2,
+      "precision": 0.5,
+      "recall": 0.5,
+      "f1": 0.5,
+      "field_matches": {
+        "address": false,
+        "company": true,
+        "date": true,
+        "total": false
+      }
+    },
+    {
+      "id": "sroie_train_016",
+      "dataset": "sroie",
+      "pred": {
+        "date": "20/12/2017",
+        "company": "LIGHTROOM GALLERY SDN BHD",
+        "address": "NO: 28, JALAN ASTANA 1C, BANDAR BUKIT RAJA, 41050 KLANG SELANGOR D.E, MALAYSIA ROC NO. : (1072825-A) GST NO. : 000584089600 TEL:03-3362 4395 FAX:03-3362 4395 BILL NO: LCS03908 BILL DATE : 20/12/2017 BILL START: 20/12/2017 07:10:35 PM : 300-C0001 GST NO. CH50514 YT51874 CLOSED BILL: 20/12/2017 07:10:51 PM BANK ACC MBB 5128 4851 2118 BANK ACC MBB 5626 4732 1744 BANK ACC AMBANK 888 100 123 3706"
+      },
+      "gold": {
+        "company": "LIGHTROOM GALLERY SDN BHD",
+        "address": "NO: 28, JALAN ASTANA 1C, BANDAR BUKIT RAJA, 41050 KLANG SELANGOR D.E, MALAYSIA",
+        "date": "BILL DATE : 20/12/2017",
+        "total": "73.00"
+      },
+      "tp": 3,
+      "fp": 0,
+      "fn": 1,
+      "precision": 1.0,
+      "recall": 0.75,
+      "f1": 0.8571,
+      "field_matches": {
+        "address": true,
+        "company": true,
+        "date": true,
+        "total": false
+      }
+    },
+    {
+      "id": "sroie_train_017",
+      "dataset": "sroie",
+      "pred": {
+        "total": "39.80",
+        "date": "20/11/2017",
+        "company": "LIGHTROOM GALLERY SDN BHD",
+        "address": "NO: 28, JALAN ASTANA 1C, BANDAR BUKIT RAJA, 41050 KLANG SELANGOR D. E, MALAYSIA ROC NO. : (1072825-A) GST NO. : 000584089600 TEL:03-3362 4395 FAX:03-3362 4395 C/N NO: LCN00211 BILL DATE : 20/11/2017 BILL START: 20/11/2017 03:55:07 PM : 300-E0009 : ESWARAN 012-6369400 GST NO. REFER LCS03158 YT51775 1059 18W SQ WW BK SUR LED LIGHT 1059 SQUARE BLACK FRAME BILL: 20/11/2017 03:55:56 PM BANK ACC MBB 5128 4851 2118 BANK ACC MBB 5626 4732 1744 BANK ACC AMBANK 888 100 123 3706"
+      },
+      "gold": {
+        "company": "LIGHTROOM GALLERY SDN BHD",
+        "address": "NO: 28, JALAN ASTANA 1C, BANDAR BUKIT RAJA, 41050 KLANG SELANGOR D. E, MALAYSIA",
+        "date": "BILL DATE : 20/11/2017",
+        "total": "39.80"
+      },
+      "tp": 4,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "field_matches": {
+        "address": true,
+        "company": true,
+        "date": true,
+        "total": true
+      }
+    },
+    {
+      "id": "sroie_train_018",
+      "dataset": "sroie",
+      "pred": {
+        "date": "20/12/2017",
+        "company": "LIGHTROOM GALLERY SDN BHD",
+        "address": "NO: 28, JALAN ASTANA 1C, BANDAR BUKIT RAJA, 41050 KLANG SELANGOR D.E, MALAYSIA ROC NO. : (1072825-A) GST NO. : 000584089600 TEL:03-3362 4395 FAX:03-3362 4395 BILL NO: LCS03908 BILL DATE : 20/12/2017 BILL START: 20/12/2017 07:10:35 PM : 300-C0001 GST NO. CH50514 YT51874 CLOSED BILL: 20/12/2017 07:10:51 PM BANK ACC MBB 5128 4851 2118 BANK ACC MBB 5626 4732 1744 BANK ACC AMBANK 888 100 123 3706"
+      },
+      "gold": {
+        "company": "LIGHTROOM GALLERY SDN BHD",
+        "address": "NO: 28, JALAN ASTANA 1C, BANDAR BUKIT RAJA, 41050 KLANG SELANGOR D.E, MALAYSIA",
+        "date": "BILL DATE : 20/12/2017",
+        "total": "73.00"
+      },
+      "tp": 3,
+      "fp": 0,
+      "fn": 1,
+      "precision": 1.0,
+      "recall": 0.75,
+      "f1": 0.8571,
+      "field_matches": {
+        "address": true,
+        "company": true,
+        "date": true,
+        "total": false
+      }
+    },
+    {
+      "id": "sroie_train_019",
+      "dataset": "sroie",
+      "pred": {
+        "total": "86.00",
+        "date": "18/03/18",
+        "company": "SHELL ISNI PETRO TRADING",
+        "address": "COMPANY NO: 002643278-A LOT 2685 JLN GENTING KLANG 53300 KL SITE 1066 GST NO: 0010 9010 5344 INVOICE NUMBER 60000053668 6018840126306675 18/03/18 15:17 06051 02 56 (3) (B) GST ACT 2014 180048 40212008"
+      },
+      "gold": {
+        "company": "SHELL ISNI PETRO TRADING",
+        "address": "LOT 2685 JLN GENTING KLANG 53300 KL",
+        "date": "18/03/18 15:17 06051 02",
+        "total": "86.00"
+      },
+      "tp": 4,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "field_matches": {
+        "address": true,
+        "company": true,
+        "date": true,
+        "total": true
+      }
+    }
+  ]
+}

@@ -116,24 +116,31 @@ def _parse_manifest_text(text: str, *, base_dir: Path) -> list[EvalSample]:
     return [_coerce_sample(item, base_dir=base_dir, index=i) for i, item in enumerate(data)]
 
 
-def load_manifest(source: str | Path | Iterable[Mapping[str, Any]]) -> list[EvalSample]:
+def load_manifest(
+    source: str | Path | Iterable[Mapping[str, Any]],
+    *,
+    base_dir: str | Path | None = None,
+) -> list[EvalSample]:
     """Load benchmark samples from a manifest file or an in-memory sequence.
 
     Relative ``path`` values in a file-backed manifest are resolved against the
-    manifest's directory.  For an in-memory sequence the current working
-    directory is used as the base.
+    manifest's directory, unless ``base_dir`` is provided — then that directory
+    is used instead.  For an in-memory sequence the current working directory
+    is used as the base (or ``base_dir`` when given).
     """
 
     if isinstance(source, (str, Path)):
         manifest_path = Path(source)
         text = manifest_path.read_text(encoding="utf-8")
-        return _parse_manifest_text(text, base_dir=manifest_path.parent.resolve())
+        resolved_base = Path(base_dir).resolve() if base_dir is not None else manifest_path.parent.resolve()
+        return _parse_manifest_text(text, base_dir=resolved_base)
 
     if isinstance(source, Mapping):
         raise ValueError("source must be a manifest path or a sequence of sample objects")
 
+    seq_base = Path(base_dir).resolve() if base_dir is not None else Path.cwd()
     return [
-        _coerce_sample(item, base_dir=Path.cwd(), index=i)
+        _coerce_sample(item, base_dir=seq_base, index=i)
         for i, item in enumerate(source)
     ]
 

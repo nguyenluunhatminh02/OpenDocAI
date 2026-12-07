@@ -136,6 +136,35 @@ MIGRATIONS.append(
 )
 
 
+def _create_phase3_tables(engine: Engine) -> None:
+    """Create Phase 3 tables (field_corrections, rag_chunks, document_classifications).
+
+    ``ensure_schema`` already runs ``Base.metadata.create_all()`` before applying
+    migrations, so this is a belt-and-suspenders create for engines that bypass
+    that path. Idempotent via ``checkfirst=True``.
+    """
+    from opendoc_ai.db import models  # noqa: F401  (register on Base.metadata)
+    from opendoc_ai.db.session import Base
+
+    for table in (
+        models.FieldCorrection.__table__,
+        models.RagChunk.__table__,
+        models.DocumentClassification.__table__,
+    ):
+        table.create(bind=engine, checkfirst=True)
+
+
+MIGRATIONS.append(
+    Migration(
+        version=2,
+        description=(
+            "Phase 3 tables: field_corrections, rag_chunks, document_classifications"
+        ),
+        apply=_create_phase3_tables,
+    )
+)
+
+
 def _ensure_migration_table(engine: Engine) -> None:
     """Create the schema_migrations table if it does not exist."""
     SchemaMigrationBase.metadata.create_all(bind=engine)

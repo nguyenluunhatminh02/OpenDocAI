@@ -26,7 +26,13 @@ from sqlalchemy.orm import Session
 from opendoc_ai.api.authz import Principal, require_authorization
 from opendoc_ai.config import get_settings
 from opendoc_ai.db import get_session, init_db
-from opendoc_ai.db.models import Document, DocumentVersion, ProcessingRun, UploadSession
+from opendoc_ai.db.models import (
+    Document,
+    DocumentClassification,
+    DocumentVersion,
+    ProcessingRun,
+    UploadSession,
+)
 from opendoc_ai.db.repository import (
     add_review_event,
     artifacts_for_run,
@@ -89,6 +95,24 @@ try:
 except Exception:
     _METRICS_MIDDLEWARE = None
     _METRICS_ROUTER = None
+
+try:
+    from opendoc_ai.api.qa_routes import router as qa_router
+    _QA_ROUTER = qa_router
+except Exception:
+    _QA_ROUTER = None
+
+try:
+    from opendoc_ai.api.rag_routes import router as rag_router
+    _RAG_ROUTER = rag_router
+except Exception:
+    _RAG_ROUTER = None
+
+try:
+    from opendoc_ai.api.feedback_routes import router as feedback_router
+    _FEEDBACK_ROUTER = feedback_router
+except Exception:
+    _FEEDBACK_ROUTER = None
 
 try:
     from opendoc_ai.observability.tracing import start_span
@@ -1306,3 +1330,133 @@ async def save_review(
         session.flush()
         event_id = event.id
     return {"review_event_id": event_id}
+
+
+# ---------------------------------------------------------------------------
+# Document classification (Phase 3.4) — offline rules path only.
+#
+# Loads the run's canonical artifact, classifies it with the keyword/layout
+# rules (no network, no LLM), persists a document_classifications row, and
+# returns it. The optional LLM path is never invoked here: it requires
+# OPENDOC_LLM_PROVIDER and is feature-flagged off by default.
+# ---------------------------------------------------------------------------
+
+
+def _canonical_text_and_elements(raw: bytes | str) -> tuple[str, list]:
+    """Flatten a canonical-document payload into ``(text, elements)``.
+
+    Elements keep their original shape (dict or pydantic object) so
+    ``classify_document`` can read both layout types and text. Unparseable
+    payloads yield empty results — never raises, never logs content.
+    """
+    try:
+        from opendoc_ai.export.json_export import from_json
+
+        doc = from_json(raw)
+    except Exception:
+        try:
+            data = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+        except Exception:
+            return "", []
+        if not isinstance(data, dict):
+            return "", []
+        texts: list[str] = []
+        elements: list = []
+        for page in data.get("pages") or []:
+            for el in page.get("elements") or []:
+                if isinstance(el, dict):
+                    elements.append(el)
+                    text = str(el.get("text") or "")
+                    if text:
+                        texts.append(text)
+        return "\n".join(texts), elements
+
+    texts = []
+    elements = []
+    for page in getattr(doc, "pages", []) or []:
+        for el in getattr(page, "elements", []) or []:
+            elements.append(el)
+            text = str(getattr(el, "text", "") or "")
+            if text:
+                texts.append(text)
+    return "\n".join(texts), elements
+
+
+@app.post("/api/v1/runs/{run_id}/classify")
+def classify_run(
+    run_id: str,
+    principal: Principal = Depends(_require_documents_write),
+):
+    """Classify the run's canonical document and persist the result.
+
+    Workspace-scoped: the run must belong to the principal's workspace.
+    404 when the run is missing; 409 ``result_not_ready`` when no canonical
+    artifact exists yet (processing still queued/running).
+    """
+    from opendoc_ai.classify.document_class import classify_document, persist_classification
+
+    workspace = principal.workspace
+    with get_session() as session:
+        ws = ensure_workspace(session, workspace)
+        run = get_run(session, run_id, ws.id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="run_not_found")
+        version = session.get(DocumentVersion, run.document_version_id)
+        if version is None:
+            raise HTTPException(status_code=404, detail="document_not_found")
+        document_id = version.document_id
+
+        key = run.result_key
+        if not key:
+            arts = {a.artifact_type: a.object_key for a in artifacts_for_run(session, run_id)}
+            key = arts.get("canonical_document")
+        if not key:
+            raise HTTPException(status_code=409, detail=f"result_not_ready:{run.status}")
+
+        store = _store()
+        try:
+            if not store.exists(key):
+                raise FileNotFoundError(key)
+            raw = store.get(key)
+        except Exception:
+            # Missing/unreadable object: same contract as run_result (409).
+            raise HTTPException(status_code=409, detail=f"result_not_ready:{run.status}")
+
+        text, elements = _canonical_text_and_elements(raw)
+        result = classify_document(text, elements)
+        classification_id = persist_classification(
+            session, document_id, run_id, ws.id, result
+        )
+        created_at = None
+        if classification_id:
+            session.flush()
+            row = session.get(DocumentClassification, classification_id)
+            if row is not None and row.created_at is not None:
+                created_at = row.created_at.isoformat()
+
+    return {
+        "classification_id": classification_id,
+        "document_id": document_id,
+        "run_id": run_id,
+        "doc_type": result.doc_type,
+        "confidence": result.confidence,
+        "method": result.method,
+        "evidence": list(result.evidence),
+        "created_at": created_at,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Mount the Phase 3 feature routers (WIRE-2). Each router defines its full
+# /api/v1 path, so no prefix is passed here. Registered after the routes
+# above; CORS/authz/audit middlewares are installed earlier and untouched.
+# ---------------------------------------------------------------------------
+
+if _QA_ROUTER is not None:
+    app.include_router(_QA_ROUTER)
+
+if _RAG_ROUTER is not None:
+    app.include_router(_RAG_ROUTER)
+
+if _FEEDBACK_ROUTER is not None:
+    app.include_router(_FEEDBACK_ROUTER)
