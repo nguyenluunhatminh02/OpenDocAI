@@ -27,6 +27,7 @@ except ImportError:  # pragma: no cover
 
 from opendoc_ai.engines.native_pdf import NativePdfEngine
 from opendoc_ai.schemas import CanonicalDocument, ElementType
+from opendoc_ai.schemas.document import Element
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_PATH = REPO_ROOT / "packages" / "contracts" / "canonical.schema.json"
@@ -84,6 +85,22 @@ def test_schema_matches_pydantic_model(schema: dict) -> None:
     published = set(schema["$defs"]["ElementType"]["enum"])
     expected = {member.value for member in ElementType}
     assert published == expected
+
+
+def test_element_required_matches_pydantic_model(schema: dict) -> None:
+    """Element.required in the contract must match the Pydantic Element model."""
+    pydantic_required = Element.model_json_schema().get("required", [])
+    published_required = schema["$defs"]["Element"].get("required", [])
+    assert published_required == pydantic_required
+    # Explicit guard: the required set is non-empty and contains the
+    # identity / structural fields the Pydantic model mandates.
+    assert set(published_required) == {
+        "id",
+        "type",
+        "reading_order",
+        "bbox",
+        "provenance",
+    }
 
 
 def test_pipeline_output_validates_against_schema(validator) -> None:

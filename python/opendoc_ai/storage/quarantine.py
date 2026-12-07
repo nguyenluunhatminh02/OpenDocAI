@@ -62,16 +62,30 @@ def generate_internal_key(
 def move_object(store: ObjectStore, src: str, dst: str) -> str:
     """Move an object from src to dst within the store.
 
-    Both keys are validated for path traversal. The operation is atomic when
-    the underlying store supports it.
+    Delete-first claim: the source is removed *before* the destination is
+    written, so a concurrent mover either loses the claim (source already
+    gone → ``OBJECT_NOT_FOUND``) or is the sole writer of ``dst``. If the
+    destination put fails, the source is restored best-effort so the object
+    is not lost.
     """
 
     if not store.exists(src):
         raise QuarantineError("OBJECT_NOT_FOUND", f"Source object {src!r} does not exist.")
 
     data = store.get(src)
-    store.put(dst, data)
+
+    # Claim by deleting the source first.
     store.delete(src)
+
+    try:
+        store.put(dst, data)
+    except Exception:
+        # Best-effort restore so a failed put does not orphan the payload.
+        try:
+            store.put(src, data)
+        except Exception:  # noqa: BLE001 - best effort restore
+            pass
+        raise
     return dst
 
 

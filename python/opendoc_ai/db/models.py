@@ -28,6 +28,8 @@ ARTIFACT_TYPES = (
     "canonical_document",
     "markdown",
     "plain_text",
+    "extraction",
+    "extraction_llm",
     "page_image",
     "table_html",
     "table_csv",
@@ -35,6 +37,13 @@ ARTIFACT_TYPES = (
     "manifest",
     "quality_report",
 )
+
+# Dynamic per-page image artifacts: pipeline emits ``page_image_pNNNN``
+# (e.g. ``page_image_p0001``) when ``render_page_images=True``. The CHECK
+# constraint below therefore accepts either a fixed ARTIFACT_TYPES member or
+# any ``page_image_p%`` value.
+# NOTE: existing SQLite DBs keep the old IN-only constraint until the
+# database file is recreated; ``create_all`` applies to new DBs only.
 
 
 def _uuid(prefix: str) -> str:
@@ -117,7 +126,7 @@ class Artifact(Base):
     __table_args__ = (
         UniqueConstraint("processing_run_id", "artifact_type", name="uq_run_artifact"),
         CheckConstraint(
-            f"artifact_type IN {ARTIFACT_TYPES}",
+            f"artifact_type IN {ARTIFACT_TYPES} OR artifact_type LIKE 'page_image_p%'",
             name="ck_artifacts_artifact_type",
         ),
     )

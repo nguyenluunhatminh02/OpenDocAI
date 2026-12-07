@@ -136,6 +136,8 @@ def search(
     - ``top_k`` defaults to ``settings.rag_top_k``; results are capped at
       ``top_k`` and only strictly positive scores are returned.
     - Chunks from other workspaces are never considered.
+    - Chunks belonging to soft-deleted documents (``documents.deleted_at``
+      set) are excluded from both ranking and the fitted vocabulary.
     """
     if not isinstance(query, str) or not query.strip():
         raise ValueError("query must be a non-empty string")
@@ -147,10 +149,16 @@ def search(
     if top_k < 1:
         raise ValueError("top_k must be >= 1")
 
+    # Inner-join documents so soft-deleted parents drop out of the corpus:
+    # their chunks must never surface in search results.
     rows = list(
         session.scalars(
             select(RagChunk)
-            .where(RagChunk.workspace_id == workspace_id)
+            .join(Document, Document.id == RagChunk.document_id)
+            .where(
+                RagChunk.workspace_id == workspace_id,
+                Document.deleted_at.is_(None),
+            )
             .order_by(RagChunk.chunk_index, RagChunk.id)
         ).all()
     )

@@ -39,7 +39,7 @@ import { OpenDocClient } from "@opendoc/api-client";
 const client = new OpenDocClient({
   baseUrl: "http://localhost:8000",
   workspace: "default", // optional, sent as X-Workspace
-  apiKey: "…",          // optional, sent as Authorization: Bearer …
+  apiKey: "…",          // optional, sent as X-API-Key: …
 });
 
 // Upload a document (Browser: File / Blob; Node: Uint8Array / ArrayBuffer)
@@ -69,7 +69,7 @@ new OpenDocClient({ baseUrl, workspace?, apiKey?, fetch? })
 | ----------- | ---------- | ------------ | ---------------------------------------- |
 | `baseUrl`   | `string`   | — (required) | `http://localhost:8000` locally.         |
 | `workspace` | `string`   | `"default"`  | Sent as `X-Workspace` on every request.  |
-| `apiKey`    | `string`   | `undefined`  | Sent as `Authorization: Bearer <key>`.   |
+| `apiKey`    | `string`   | `undefined`  | Sent as `X-API-Key: <key>`.             |
 | `fetch`     | `typeof fetch` | `globalThis.fetch` | Override for tests / custom transports. |
 
 ## Methods

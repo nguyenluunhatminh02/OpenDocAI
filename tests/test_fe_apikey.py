@@ -285,11 +285,28 @@ class TestSharedApiBaseRouting:
             )
 
     def test_upload_dropzone_posts_through_base(self) -> None:
+        """UploadDropzone must use the three-step upload flow (session → PUT bytes → complete)
+        and all URLs must be built from the shared API_BASE."""
         source = _read(WEB_ROOT / "components" / "UploadDropzone.tsx")
+        # Step 1: create upload session
         assert re.search(
-            r"xhr\.open\(\s*['\"]POST['\"]\s*,\s*`\$\{API_BASE\}/api/v1/documents`",
+            r"/api/v1/documents/upload-session",
             source,
-        ), "XHR upload must POST to ${API_BASE}/api/v1/documents"
+        ), "UploadDropzone must POST to /api/v1/documents/upload-session (step 1)"
+        # Step 2: PUT bytes via XHR
+        assert re.search(
+            r"xhr\.open\(\s*['\"]PUT['\"]",
+            source,
+        ), "UploadDropzone must PUT bytes via XHR (step 2)"
+        # Step 3: complete upload
+        assert re.search(
+            r"/api/v1/uploads/.*?/complete",
+            source,
+        ), "UploadDropzone must POST to /api/v1/uploads/{id}/complete (step 3)"
+        # All URLs must use API_BASE
+        assert "${API_BASE}" in source, (
+            "UploadDropzone must build request URLs from API_BASE"
+        )
 
     def test_upload_page_handles_relative_proxy_urls(self) -> None:
         """Relative /api/proxy upload_urls must be prefixed with API_BASE."""

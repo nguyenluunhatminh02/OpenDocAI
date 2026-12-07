@@ -123,11 +123,24 @@ def test_middleware_correct_key_returns_200(client_mw, monkeypatch):
     assert response.json()["workspace"] == "tenant-1"
 
 
-def test_middleware_global_key_without_registry_returns_401(client_mw, monkeypatch):
-    """Middleware: the global key alone (no registry binding) is rejected —
-    it cannot be used to pick an arbitrary workspace via X-Workspace."""
+def test_middleware_single_key_without_registry_allowed(client_mw, monkeypatch):
+    """Middleware: OPENDOC_API_KEY alone is the whole registry — accepted,
+    and X-Workspace scopes the request (single-key mode)."""
     monkeypatch.setenv("OPENDOC_API_KEY", "mw-secret")
     monkeypatch.delenv("OPENDOC_API_KEYS", raising=False)
+    response = client_mw.get(
+        "/protected",
+        headers={"X-API-Key": "mw-secret", "X-Workspace": "any_tenant"},
+    )
+    assert response.status_code == 200
+    assert response.json()["workspace"] == "any_tenant"
+
+
+def test_middleware_global_key_not_in_registry_returns_401(client_mw, monkeypatch):
+    """Middleware: when OPENDOC_API_KEYS is non-empty, the global key must
+    appear in it — otherwise 401 (registry enforced)."""
+    monkeypatch.setenv("OPENDOC_API_KEY", "mw-secret")
+    monkeypatch.setenv("OPENDOC_API_KEYS", "other-key:ws_x:owner")
     response = client_mw.get(
         "/protected",
         headers={"X-API-Key": "mw-secret", "X-Workspace": "any_tenant"},

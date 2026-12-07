@@ -288,7 +288,7 @@ export interface OpenDocClientOptions {
   baseUrl: string;
   /** Workspace sent via `X-Workspace`. Defaults to `"default"`. */
   workspace?: string;
-  /** Optional bearer-style API key sent as `Authorization: Bearer <key>`. */
+  /** Optional API key sent as `X-API-Key: <key>`. */
   apiKey?: string;
   /** Optional custom fetch implementation (tests, proxies, SSR). */
   fetch?: typeof fetch;
@@ -360,7 +360,7 @@ export class OpenDocClient {
       Accept: "application/json",
       "X-Workspace": this.workspace,
     };
-    if (this.apiKey) headers.Authorization = `Bearer ${this.apiKey}`;
+    if (this.apiKey) headers["X-API-Key"] = this.apiKey;
     return { ...headers, ...(extra ?? {}) };
   }
 

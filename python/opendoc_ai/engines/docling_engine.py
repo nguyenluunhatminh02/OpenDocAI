@@ -43,6 +43,56 @@ class DoclingEngine:
 
         self._converter = DocumentConverter()
 
+    @staticmethod
+    def _read_page_dimensions(source: Path) -> dict[int, tuple[float, float]]:
+        """Read page width/height for the source document.
+
+        PDFs: the rotated CropBox size in points, exactly like
+        ``native_pdf.py`` sets ``Page.width``/``Page.height`` (the canonical
+        frame every bbox must be denormalizable against). Images: the pixel
+        dimensions of the image itself — the frame docling's bboxes use for
+        image inputs. Returns ``{page_number: (width, height)}``; empty when
+        the source is neither a PDF nor an image (e.g. docx/html), in which
+        case callers should fall back to docling's own page records.
+        """
+        data = source.read_bytes()
+        dims: dict[int, tuple[float, float]] = {}
+
+        # Branch on the magic bytes: given filetype="pdf" PyMuPDF will happily
+        # "open" a PNG and report points (pixels * 72/96), which is NOT the
+        # pixel frame docling uses for image inputs.
+        if b"%PDF-" in data[:1024]:
+            import pymupdf
+
+            with pymupdf.open(stream=data, filetype="pdf") as pdf:
+                for page_index in range(pdf.page_count):
+                    rect = pdf.load_page(page_index).rect
+                    dims[page_index + 1] = (float(rect.width), float(rect.height))
+            return dims
+
+        try:
+            import io
+
+            from PIL import Image
+
+            with Image.open(io.BytesIO(data)) as im:
+                dims[1] = (float(im.width), float(im.height))
+        except Exception:
+            pass
+        return dims
+
+    @staticmethod
+    def _docling_page_dimensions(doc) -> dict[int, tuple[float, float]]:
+        """Page frame docling recorded for provenance bboxes, if any."""
+        dims: dict[int, tuple[float, float]] = {}
+        for number, docling_page in (getattr(doc, "pages", None) or {}).items():
+            size = getattr(docling_page, "size", None)
+            width = float(getattr(size, "width", 0.0) or 0.0)
+            height = float(getattr(size, "height", 0.0) or 0.0)
+            if width > 0 and height > 0:
+                dims[int(number)] = (width, height)
+        return dims
+
     def process(
         self,
         source: Path,
@@ -57,6 +107,14 @@ class DoclingEngine:
         result = self._converter.convert(str(source))
         doc = result.document
 
+        # Page dimensions must never be 0.0: bboxes are emitted in pixel/page
+        # space, so downstream code needs a real frame to denormalize against.
+        # Prefer the source page (same contract as native_pdf.py), fall back
+        # to the page frame docling itself recorded.
+        page_dims = self._read_page_dimensions(source)
+        for number, dims in self._docling_page_dimensions(doc).items():
+            page_dims.setdefault(number, dims)
+
         # Docling exposes pages with a size and iterates text items.
         pages: dict[int, Page] = {}
         elements_by_page: dict[int, list[Element]] = {}
@@ -64,7 +122,13 @@ class DoclingEngine:
 
         def page_for(number: int) -> Page:
             if number not in pages:
-                pages[number] = Page(page_number=number, width=0.0, height=0.0)
+                width, height = page_dims.get(number, (0.0, 0.0))
+                pages[number] = Page(
+                    page_number=number,
+                    width=width,
+                    height=height,
+                    bbox_reference="crop_box",
+                )
             return pages[number]
 
         for item, level in doc.iterate_items():

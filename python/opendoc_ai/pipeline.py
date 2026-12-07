@@ -132,6 +132,24 @@ def _preprocess_for_ocr(png_bytes: bytes, settings: Settings) -> tuple[bytes, fl
         return png_bytes, 0.0
 
 
+def _png_dimensions(png_bytes: bytes) -> tuple[int, int] | None:
+    """Decode width/height from PNG IHDR chunk without requiring PIL.
+
+    PNG structure: 8-byte signature, then IHDR chunk with 4-byte length,
+    4-byte 'IHDR' marker, 4-byte width, 4-byte height. Returns (width, height)
+    or None if the bytes are not a valid PNG.
+    """
+    if len(png_bytes) < 24 or png_bytes[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    import struct
+    try:
+        width = struct.unpack(">I", png_bytes[16:20])[0]
+        height = struct.unpack(">I", png_bytes[20:24])[0]
+        return width, height
+    except Exception:
+        return None
+
+
 def _inverse_deskew_bbox(
     bbox: BBox,
     angle_deg: float,
@@ -363,6 +381,10 @@ def run_pipeline(
     pipeline_profile: str | None = None,
 ) -> PipelineResult:
     data = Path(source).read_bytes()
+    # Hash the ORIGINAL bytes BEFORE any conversion (image->PDF, etc.).
+    # The Document row from upload stores the original hash, so pipeline
+    # must match it. Hashing after conversion would produce a different hash.
+    original_sha256 = hashlib.sha256(data).hexdigest()
     started_at = datetime.now(timezone.utc)
     warnings: list[Warning] = []
     input_mime = _detect_mime(data)
@@ -427,24 +449,33 @@ def run_pipeline(
                     ocr_png, deskew_angle_deg = _preprocess_for_ocr(
                         rendered.png_bytes, settings
                     )
+                    # Deskew expands the canvas, so ocr_png dimensions may differ
+                    # from rendered dimensions. OCR coordinates are in deskewed
+                    # space, so we must use the actual ocr_png dimensions for
+                    # normalization and inverse deskew.
+                    ocr_dims = _png_dimensions(ocr_png)
+                    ocr_w, ocr_h = ocr_dims if ocr_dims else (rendered.width_px, rendered.height_px)
                     try:
                         ocr = ocr_engine.recognize(ocr_png, language=settings.ocr_language)
                         # Stage E: record OCR engine + version actually used.
                         model_versions[ocr_engine.name] = getattr(
                             ocr_engine, "version", None
                         ) or getattr(ocr, "engine_version", None) or "unknown"
+                        # Normalize OCR coordinates using deskewed image dimensions.
                         elements = _ocr_elements(
-                            ocr.lines, page_number, ocr_engine.name, rendered.width_px, rendered.height_px
+                            ocr.lines, page_number, ocr_engine.name, ocr_w, ocr_h
                         )
                         if deskew_angle_deg:
-                            # Invert the deskew for OCR boxes (first-order
-                            # approximation; see ``_inverse_deskew_bbox``).
+                            # Invert the deskew for OCR boxes. The inverse rotation
+                            # uses the same deskewed dimensions so the geometry is
+                            # consistent: normalize(deskewed) -> inverse_rotate ->
+                            # re-normalize(deskewed) yields bounded coordinates.
                             for el in elements:
                                 el.bbox = _inverse_deskew_bbox(
                                     el.bbox,
                                     deskew_angle_deg,
-                                    rendered.width_px,
-                                    rendered.height_px,
+                                    ocr_w,
+                                    ocr_h,
                                 )
                         if decision.route.value == "hybrid" and native_elements:
                             # §7.2 step 6: native spans + OCR in uncovered
@@ -526,7 +557,7 @@ def run_pipeline(
             id=document_id,
             source_name=Path(source).name,
             mime_type=input_mime,
-            sha256=hashlib.sha256(data).hexdigest(),
+            sha256=original_sha256,
             page_count=len(pages),
             languages=sorted(languages),
         ),

@@ -30,22 +30,20 @@ scrape_configs:
         labels:
           service: 'opendoc-ai'
           component: 'api'
-
-  # If the worker exposes metrics on a separate port or via a sidecar:
-  - job_name: 'opendoc-ai-worker'
-    metrics_path: '/metrics'
-    scrape_interval: 15s
-    static_configs:
-      - targets: ['worker:8001']
-        labels:
-          service: 'opendoc-ai'
-          component: 'worker'
 ```
+
+**Worker metrics are NOT scrapeable.** The worker does not expose any HTTP
+endpoint. `render_worker_metrics()` (workers/prometheus_export.py) only renders
+a `WorkerMetrics` snapshot to Prometheus text **in-process** — there is no
+`worker:8001` (or any other) port to scrape. Do **not** add a scrape job for
+the worker; doing so would fail. See §2.3 (Known Exposure Gaps).
 
 **Notes:**
 - The `/metrics` path is excluded from the `MetricsMiddleware` latency recording
   (so scraping does not inflate its own counters).
 - Response content type: `text/plain; version=0.0.4; charset=utf-8`.
+- Only `opendoc_http_*`, `opendoc_jobs_*`, and `opendoc_queue_depth` are served
+  by the API `/metrics` endpoint. `opendoc_worker_*` names never appear there.
 
 ---
 
@@ -53,21 +51,26 @@ scrape_configs:
 
 ### 2.1 API Metrics (`api/metrics.py`)
 
-These are emitted by the `MetricsRegistry` on the API process.
+These are emitted by the `MetricsRegistry` on the API process and served by
+`GET /metrics`. This is the **only** metrics surface OpenDoc AI exposes over
+HTTP.
 
 | Metric | Type | Labels | Description |
 |---|---|---|---|
 | `opendoc_http_requests_total` | counter | `method` | Total HTTP requests by method (GET, POST, etc.) |
 | `opendoc_http_request_duration_seconds_count` | summary | `method` | Count of latency observations per method |
 | `opendoc_http_request_duration_seconds_sum` | summary | `method` | Sum of latency observations (seconds) per method |
-| `opendoc_jobs_succeeded_total` | counter | — | Total worker jobs that succeeded |
-| `opendoc_jobs_failed_total` | counter | — | Total worker jobs that failed |
-| `opendoc_queue_depth` | gauge | — | Current number of items in the processing queue |
+| `opendoc_jobs_succeeded_total` | counter | — | Total worker jobs that succeeded (updated in-process by `workers/worker.py`) |
+| `opendoc_jobs_failed_total` | counter | — | Total worker jobs that failed (updated in-process by `workers/worker.py`) |
+| `opendoc_queue_depth` | gauge | — | Current number of items in the processing queue (**not updated in production — see §2.3**) |
 
 ### 2.2 Worker Metrics (`workers/prometheus_export.py`)
 
-These are rendered by `render_worker_metrics()` from a `WorkerMetrics` snapshot.
-All names are prefixed with `opendoc_worker_`.
+**Exposure status: in-process only — NOT served over HTTP.** These are rendered
+by `render_worker_metrics()` from a `WorkerMetrics` snapshot into a string;
+no route or exporter ever serves that string. They cannot be scraped from
+`:8000` or any other port (see §1 and §2.3). All names are prefixed with
+`opendoc_worker_`.
 
 | Metric | Type | Labels | Description |
 |---|---|---|---|
@@ -91,11 +94,36 @@ All names are prefixed with `opendoc_worker_`.
 | `opendoc_worker_stage_{stage}_p95_ms` | gauge | `stage` | P95 duration (ms) per stage |
 | `opendoc_worker_queue_depth` | gauge | — | Current queue depth (when passed to renderer) |
 
+### 2.3 Known Exposure Gaps
+
+1. **Worker metrics are not scrapeable.** `render_worker_metrics()` output is
+   never served over HTTP; there is no `worker:8001` endpoint. All
+   `opendoc_worker_*` names in §2.2 exist only as in-process render output.
+   Alerting on them (e.g. `OpenDocWorkerJobsFailedSpike`, §3.2) will not work
+   until a worker `/metrics` endpoint (or sidecar) is built.
+2. **`opendoc_jobs_*` visibility is process-local.** `workers/worker.py` now
+   calls `record_job_succeeded()` / `record_job_failed()` on the shared
+   `MetricsRegistry`, so `opendoc_jobs_succeeded_total` /
+   `opendoc_jobs_failed_total` increment for jobs processed **in that same
+   process**. When the worker runs as a separate process from the API (the
+   compose default), its registry is not the one served by `GET /metrics` —
+   API-side counters then stay at 0. The RabbitMQ consumer path
+   (`workers/queue_consumer.py`) does not update these counters yet either.
+3. **`opendoc_queue_depth` is never updated in production.**
+   `set_queue_depth()` is only called from tests; the gauge is always `0` on a
+   live `/metrics` scrape. Queue depth should be derived from logs/DB until an
+   updater is wired.
+
 ---
 
 ## 3. Suggested Alerts
 
 ### 3.1 Queue Depth
+
+**Caveat:** the `opendoc_queue_depth` gauge is never updated in production
+(see §2.3), so these alerts will never fire on a live scrape today. Keep them
+for when an updater is wired; until then, derive queue depth from the
+`ProcessingRun` table (`status = 'queued'`) or worker logs.
 
 ```yaml
 - alert: OpenDocQueueDepthHigh
@@ -119,6 +147,12 @@ All names are prefixed with `opendoc_worker_`.
 
 ### 3.2 Jobs Failed Spike
 
+`opendoc_jobs_failed_total` is scraped from the API `/metrics` endpoint and is
+updated in-process by `workers/worker.py` (see §2.3 for the process-local
+visibility caveat). The `opendoc_worker_*` alert below is documented for
+completeness but is **not currently scrapeable** (worker metrics are
+in-process only).
+
 ```yaml
 - alert: OpenDocJobsFailedSpike
   expr: rate(opendoc_jobs_failed_total[5m]) > 0.1
@@ -129,6 +163,8 @@ All names are prefixed with `opendoc_worker_`.
     summary: "Worker job failure rate is elevated"
     description: "More than 6 jobs failing per minute over the last 5 minutes."
 
+# NOT FIRES TODAY: opendoc_worker_jobs_failed_total is not exposed over HTTP
+# (see §2.3). Kept as a template for when a worker /metrics endpoint exists.
 - alert: OpenDocWorkerJobsFailedSpike
   expr: rate(opendoc_worker_jobs_failed_total[5m]) > 0.1
   for: 5m
@@ -165,9 +201,12 @@ opendoc_http_request_duration_seconds_count > 2.0
 ```
 
 For precise P95, the worker-side `opendoc_worker_duration_p95_ms` metric is
-more accurate (computed from raw samples).
+more accurate (computed from raw samples) — but it is **not scrapeable today**
+(see §2.3), so use the summary average above or structured logs (§4) instead.
 
 ```yaml
+# NOT FIRES TODAY: opendoc_worker_duration_p95_ms is not exposed over HTTP
+# (see §2.3). Kept as a template for when a worker /metrics endpoint exists.
 - alert: OpenDocWorkerDurationP95High
   expr: opendoc_worker_duration_p95_ms > 10000
   for: 5m
@@ -252,11 +291,14 @@ Expected: Prometheus text format with `# HELP` and `# TYPE` lines.
 ### 5.2 Are workers processing jobs?
 
 ```bash
-curl -s http://localhost:8000/metrics | grep -E "opendoc_worker_jobs_(started|succeeded|failed)_total"
+curl -s http://localhost:8000/metrics | grep -E "opendoc_jobs_(succeeded|failed)_total"
 ```
 
-If `jobs_started_total` is increasing but `jobs_succeeded_total` is not, workers
-are failing. Check logs with `error_code` filter (section 4.2).
+`opendoc_jobs_*` only increments when jobs are processed in the same process
+that serves `/metrics` (see §2.3). With a separately deployed worker these
+counters stay at `0` — that is expected, not a failure. The `opendoc_worker_*`
+names do **not** appear on `:8000` at all. Prefer log-based checks (§4.2) to
+confirm worker activity.
 
 ### 5.3 Is the queue backing up?
 
@@ -264,13 +306,25 @@ are failing. Check logs with `error_code` filter (section 4.2).
 curl -s http://localhost:8000/metrics | grep opendoc_queue_depth
 ```
 
-If the value is consistently above 100, scale workers or investigate bottlenecks
-(stage latency via `opendoc_worker_stage_*_p95_ms`).
+**Note:** this gauge is not updated in production (always `0`, see §2.3).
+Query the database instead:
+
+```bash
+# Count of runs waiting to be claimed
+# (SQL) SELECT COUNT(*) FROM processing_runs WHERE status = 'queued';
+```
+
+If the value is consistently above 100, scale workers or investigate
+bottlenecks (stage latency via logs — §4.2).
 
 ### 5.4 Which stage is slow?
 
+Worker stage metrics (`opendoc_worker_stage_{stage}_p95_ms`) are in-process
+only and cannot be scraped (see §1/§2.3). Use structured logs instead:
+
 ```bash
-curl -s http://localhost:8000/metrics | grep -E "opendoc_worker_stage_.*_p95_ms"
+# Per-stage durations from the structured log stream
+journalctl -u opendoc-ai --since "15 minutes ago" | jq 'select(.duration_ms != null) | {stage, duration_ms, document_id}'
 ```
 
 Compare `extract`, `ocr`, `kie` stages. If `ocr` P95 is high, consider:
@@ -285,11 +339,13 @@ Compare `extract`, `ocr`, `kie` stages. If `ocr` P95 is high, consider:
 When deploying or upgrading OpenDoc AI, verify:
 
 - [ ] `/metrics` endpoint returns 200 with Prometheus text format
-- [ ] Prometheus scrape job is configured and targets are up
+- [ ] Prometheus scrape job is configured and targets are up (API only — the
+      worker has no scrapeable endpoint, §1/§2.3)
 - [ ] Alert rules are loaded in Alertmanager
 - [ ] Log aggregation (journald, Loki, ELK) is capturing structured JSON
-- [ ] `opendoc_queue_depth` gauge is updating (not stuck at 0)
-- [ ] `opendoc_worker_jobs_started_total` is incrementing when jobs are submitted
+- [ ] Worker activity confirmed via logs (§4.2) — `opendoc_worker_*` metrics
+      are in-process only and `opendoc_queue_depth` is not updated in
+      production (§2.3)
 - [ ] No `POISON_MESSAGE` error codes in logs (indicates unrecoverable job failures)
 
 ---
@@ -363,9 +419,14 @@ journalctl -u opendoc-ai --since "5 minutes ago" | grep -c "LLM_UNAVAILABLE"
 
 #### 7.3.2 LLM Latency (Inferred from Job Duration)
 
-LLM extraction runs inside the worker pipeline. Elevated worker P95 duration (`opendoc_worker_duration_p95_ms`) may indicate LLM latency issues when LLM is enabled.
+LLM extraction runs inside the worker pipeline. Elevated worker job duration
+may indicate LLM latency issues when LLM is enabled — measure it from
+structured logs (`duration_ms` on pipeline/job events), since
+`opendoc_worker_duration_p95_ms` is in-process only and not scrapeable (§2.3).
 
 ```yaml
+# NOT FIRES TODAY: opendoc_worker_duration_p95_ms is not exposed over HTTP
+# (see §2.3). Kept as a template for when a worker /metrics endpoint exists.
 - alert: OpenDocWorkerDurationP95HighWithLlm
   expr: |
     opendoc_worker_duration_p95_ms > 30000

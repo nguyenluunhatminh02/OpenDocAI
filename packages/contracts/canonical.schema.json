@@ -331,7 +331,13 @@
           "title": "Html Artifact"
         }
       },
-      "required": [],
+      "required": [
+        "id",
+        "type",
+        "reading_order",
+        "bbox",
+        "provenance"
+      ],
       "title": "Element",
       "type": "object"
     },

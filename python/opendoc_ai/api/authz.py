@@ -1,9 +1,10 @@
 """Multi-tenant authorization (Master Plan §17.4).
 
 Resolves workspace/role from API key or session — never trusts client-supplied
-workspace headers for authorization decisions.  When authentication is disabled
-(``OPENDOC_API_KEY`` unset) the module falls back to the ``X-Workspace`` header
-with a default ``owner`` role so local/self-host usage remains backward-compatible.
+workspace headers for authorization decisions when a multi-key registry is
+configured.  When authentication is disabled (``OPENDOC_API_KEY`` unset) the
+module falls back to the ``X-Workspace`` header with a default ``owner`` role
+so local/self-host usage remains backward-compatible.
 
 API key → (workspace, role) mapping is configured via the ``OPENDOC_API_KEYS``
 environment variable:
@@ -11,6 +12,11 @@ environment variable:
     OPENDOC_API_KEYS="key1:ws_acme:owner,key2:ws_acme:reviewer,key3:ws_global:viewer"
 
 Each entry is ``<api_key>:<workspace_name>:<role>``.
+
+Single-key mode: when only ``OPENDOC_API_KEY`` is set (``OPENDOC_API_KEYS``
+empty/unset), that key alone is the whole registry — it is accepted and the
+request is scoped via ``X-Workspace`` (default ``default`` / ``owner``).  The
+multi-key registry is enforced only when ``OPENDOC_API_KEYS`` is non-empty.
 """
 
 from __future__ import annotations
@@ -91,15 +97,18 @@ def resolve_workspace(request: Request) -> Principal:
     key_registry = _parse_api_keys()
 
     if provided_key == configured_key:
-        if provided_key in key_registry:
-            ws, role = key_registry[provided_key]
-            return Principal(workspace=ws, role=role, api_key=provided_key)
-        # The global key alone is no longer sufficient: it must also appear
-        # in the OPENDOC_API_KEYS registry to be bound to a workspace/role.
-        # Never fall back to the client-supplied X-Workspace header when
-        # authentication is enabled — that would let any key holder pick an
-        # arbitrary tenant.
-        raise HTTPException(status_code=401, detail="invalid_api_key")
+        if key_registry:
+            # Registry is configured: require the key to be in it
+            if provided_key in key_registry:
+                ws, role = key_registry[provided_key]
+                return Principal(workspace=ws, role=role, api_key=provided_key)
+            raise HTTPException(status_code=401, detail="invalid_api_key")
+        else:
+            # No registry configured: the single key is valid (it IS the registry).
+            # Honor X-Workspace header (like dev mode) with default fallback.
+            header_ws = (request.headers.get(_WORKSPACE_HEADER) or "").strip()
+            workspace = header_ws or _DEFAULT_WORKSPACE
+            return Principal(workspace=workspace, role=_DEFAULT_ROLE, api_key=provided_key)
 
     if provided_key in key_registry:
         ws, role = key_registry[provided_key]

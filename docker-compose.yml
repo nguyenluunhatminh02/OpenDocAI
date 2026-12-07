@@ -44,18 +44,64 @@ x-app-common: &app-common
     # Rate limiting and quota (§17.2) — null-passthrough: only set when .env has a value
     OPENDOC_QUOTA_BYTES_PER_WORKSPACE:
     OPENDOC_RATE_LIMIT_RPM:
+    OPENDOC_RATE_LIMIT_ENABLED:
+    OPENDOC_RATE_LIMIT_PER_MINUTE:
+    OPENDOC_STORAGE_QUOTA_BYTES:
     # API key auth (optional; when set, every request must present it)
     OPENDOC_API_KEY:
-    # TLS (optional; when set, uvicorn serves HTTPS)
+    OPENDOC_API_KEYS:
+    # TLS (optional; when set, the entrypoint appends --ssl-certfile/--ssl-keyfile)
     OPENDOC_TLS_CERTFILE:
     OPENDOC_TLS_KEYFILE:
     # RabbitMQ (optional; when unset, worker falls back to in-process polling)
     OPENDOC_RABBITMQ_URL:
+    OPENDOC_RABBITMQ_QUEUE:
+    # CORS allowed origins (comma-separated; config default applies when unset)
+    OPENDOC_CORS_ORIGINS:
+    # At-rest encryption for stored objects (optional)
+    OPENDOC_ENCRYPTION_KEY:
+    # Audit middleware (default enabled; set false to disable)
+    OPENDOC_AUDIT_ENABLED:
+    # Idempotency-key record TTL (seconds)
+    OPENDOC_IDEMPOTENCY_TTL_SECONDS:
+    # Upload allow-lists (JSON arrays; config defaults apply when unset)
+    OPENDOC_ALLOWED_MIME_TYPES:
+    OPENDOC_ALLOWED_EXTENSIONS:
+    # Presigned upload URLs (opt-in)
+    OPENDOC_PRESIGN_ENABLED:
+    OPENDOC_PRESIGN_EXPIRY_SECONDS:
+    # Phase 3: classification / RAG / QA / feedback
+    OPENDOC_CLASSIFY_ENABLED:
+    OPENDOC_RAG_TOP_K:
+    OPENDOC_RAG_MAX_CHUNKS:
+    OPENDOC_QA_MAX_EVIDENCE:
+    OPENDOC_FEEDBACK_RETENTION_DAYS:
+    # Optional LLM tuning
+    OPENDOC_LLM_MODEL:
+    OPENDOC_LLM_BASE_URL:
+    OPENDOC_LLM_TIMEOUT_SECONDS:
+    OPENDOC_LLM_MAX_TOKENS:
+    OPENDOC_LLM_TEMPERATURE:
+    OPENDOC_LLM_PROMPT_VERSION:
+    OPENDOC_LLM_EXTRA_HEADERS:
+    OPENDOC_LLM_INSTRUCT_TAG:
+    # Worker hardening knobs (os.environ defaults apply when unset)
+    OPENDOC_WORKER_TIMEOUT_SECONDS:
+    OPENDOC_WORKER_MAX_MEMORY_MB:
+    OPENDOC_WORKER_MAX_CPU_SECONDS:
+    OPENDOC_WORKER_POISON_THRESHOLD:
   volumes:
+    # NOTE: containers run as uid/gid 10001 (opendoc). Host ./data must be
+    # writable by that uid before first start, e.g.:
+    #   mkdir -p data && chown -R 10001:10001 data
+    # Compose deliberately does NOT chmod/chown host directories.
     - ./data:/data
 
 services:
   # FastAPI control plane (opendoc_ai.api.app:app).
+  # Image ENTRYPOINT is scripts/docker-entrypoint.sh, which appends
+  # --ssl-certfile/--ssl-keyfile when OPENDOC_TLS_* are both set; `command`
+  # below is the argv that entrypoint execs.
   api:
     <<: *app-common
     command:

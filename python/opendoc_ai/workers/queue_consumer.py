@@ -25,11 +25,13 @@ from opendoc_ai.config import get_settings
 from opendoc_ai.db import get_session
 from opendoc_ai.db.models import Document, DocumentVersion, ProcessingRun
 from opendoc_ai.db.repository import add_artifact
+from opendoc_ai.observability.errors import classify_exception, is_valid_error_code
 from opendoc_ai.observability.logging import get_logger, log_event
 from opendoc_ai.pipeline import run_pipeline as _run_pipeline
 from opendoc_ai.security.sandbox import run_with_limits
 from opendoc_ai.storage.local import LocalObjectStore
 from opendoc_ai.workers.metrics import get_worker_metrics
+from opendoc_ai.workers.worker import SandboxError, PERMANENT_ERROR_CODES
 
 # Keep a module-level name for backward-compat (tests may monkeypatch it) and
 # a stable reference to detect monkeypatching.
@@ -45,12 +47,23 @@ ARTIFACT_MIME = {
 _logger = get_logger(__name__)
 
 
+def classify_job_error(exc: BaseException) -> str:
+    """Map an exception to a §19.4 taxonomy code (same logic as worker.py)."""
+    if isinstance(exc, SandboxError):
+        return exc.code
+    code = getattr(exc, "code", None)
+    if isinstance(code, str) and is_valid_error_code(code):
+        return code
+    return classify_exception(exc)
+
+
 def _classify_sandbox_error(message: str) -> str:
+    """Map a sandbox failure message to a §19.4 taxonomy code."""
     if message.startswith("TIMEOUT"):
-        return "SANDBOX_TIMEOUT"
+        return "PARSER_TIMEOUT"
     if message.startswith("CPU_LIMIT") or message.startswith("KILLED") or "MemoryError" in message:
         return "RESOURCE_LIMIT_EXCEEDED"
-    return "PIPELINE_ERROR"
+    return "INTERNAL_ERROR"
 
 
 def _sandbox_limits() -> dict[str, object]:
@@ -144,6 +157,37 @@ def handle_payload(store: LocalObjectStore, payload: dict) -> bool:
                 processing_run_id=run_id,
             )
             return False
+
+        # Guard against redelivery: only transition when the run is in a
+        # state that legitimately needs processing. Mirrors claim_next_run
+        # semantics (which filters on status=="queued").
+        current_status = run.status
+        if current_status == "succeeded":
+            # Already done — ack the redelivered message, do not reprocess.
+            log_event(
+                _logger,
+                "queue_consumer.run_already_succeeded",
+                processing_run_id=run_id,
+            )
+            return True
+        if current_status == "processing":
+            # Another consumer is working on it — ack to remove from queue,
+            # but do not steal the run.
+            log_event(
+                _logger,
+                "queue_consumer.run_already_processing",
+                processing_run_id=run_id,
+            )
+            return True
+        if current_status not in ("queued", "failed"):
+            # Unknown/terminal state — ack to avoid redelivery loops.
+            log_event(
+                _logger,
+                "queue_consumer.run_unexpected_status",
+                processing_run_id=run_id,
+                status=current_status,
+            )
+            return True
 
         version = session.get(DocumentVersion, run.document_version_id)
         if version is None:
@@ -274,12 +318,17 @@ def handle_payload(store: LocalObjectStore, payload: dict) -> bool:
             )
             return True
         except Exception as exc:
-            error_code = _classify_sandbox_error(str(exc)) if "sandbox" in str(type(exc)).lower() else type(exc).__name__.upper()[:64]
+            error_code = classify_job_error(exc)
             with get_session() as session:
                 run = session.get(ProcessingRun, run_id)
                 if run is not None:
                     max_attempts = settings.worker_max_attempts
-                    if run.attempt >= max_attempts:
+                    if error_code in PERMANENT_ERROR_CODES:
+                        # Terminal input condition: retrying cannot succeed.
+                        run.status = "failed"
+                        run.error_code = error_code
+                        run.error_message_safe = str(exc)[:500]
+                    elif run.attempt >= max_attempts:
                         run.status = "failed"
                         run.error_code = error_code
                         run.error_message_safe = str(exc)[:500]
@@ -288,6 +337,12 @@ def handle_payload(store: LocalObjectStore, payload: dict) -> bool:
                         run.error_code = error_code
                         run.error_message_safe = str(exc)[:500]
                     run.completed_at = datetime.now(timezone.utc)
+                    if run.status == "failed":
+                        # Mirror the success path: keep the parent Document from
+                        # being stuck at "processing" when the run fails.
+                        doc = session.get(Document, document_id)
+                        if doc is not None:
+                            doc.status = "failed"
             metrics.record_job_failed()
             metrics.record_duration("job", (time.monotonic() - job_started) * 1000.0)
             log_event(

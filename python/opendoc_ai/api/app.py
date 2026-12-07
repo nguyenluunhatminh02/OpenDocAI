@@ -20,7 +20,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Upl
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from opendoc_ai.api.authz import Principal, require_authorization
@@ -39,6 +39,7 @@ from opendoc_ai.db.repository import (
     ensure_workspace,
     get_document,
     get_run,
+    is_run_document_deleted,
     latest_version,
     list_documents,
     list_runs,
@@ -301,45 +302,115 @@ def _idem_begin(key: str) -> tuple[str, dict | None]:
       * ``("busy", None)``      — another in-flight request holds the reservation;
       * ``("reserved", None)``  — caller owns the reservation and must either
         ``_idem_put`` the result or ``_idem_release`` on failure.
+
+    Process-local cache is the fast path; after a durable miss the shared
+    :class:`IdempotencyStore` is also reserved so a second replica sees
+    in-progress and returns 409 instead of starting a duplicate request.
     """
     if not key:
         return "reserved", None
     cached = _idem_get(key)
     if cached is not None:
         return "hit", cached
-    marker = {"in_progress": True, "expires_at": time.time() + _idem_ttl()}
+
+    # Durable reservation (cross-replica). Best-effort: fall back to the
+    # process-local path below when the store is unavailable or lacks begin().
+    store = _idempotency_store()
+    durable_status: str | None = None
+    durable_payload: dict | None = None
+    if store is not None:
+        begin = getattr(store, "begin", None)
+        if callable(begin):
+            try:
+                durable_status = begin(key)
+            except Exception:
+                durable_status = None
+            if durable_status == "hit":
+                # Completed payload appeared between get and begin.
+                try:
+                    durable_payload = store.get(key)
+                except Exception:
+                    durable_payload = None
+                if isinstance(durable_payload, dict):
+                    _IDEMPOTENCY_CACHE[key] = {
+                        "payload": durable_payload,
+                        "expires_at": time.time() + _idem_ttl(),
+                    }
+                    return "hit", durable_payload
+                durable_status = None
+            elif durable_status == "busy":
+                # Mirror the durable reservation so this process also sees busy.
+                _IDEMPOTENCY_CACHE.setdefault(
+                    key,
+                    {"in_progress": True, "expires_at": time.time() + _idem_ttl()},
+                )
+                return "busy", None
+
+    durable_held = durable_status == "reserved"
+    marker = {
+        "in_progress": True,
+        "expires_at": time.time() + _idem_ttl(),
+        "durable": durable_held,
+    }
     # setdefault is atomic under the GIL: the first caller inserts its marker
     # and sees it back (identity compare); a concurrent duplicate sees the
     # existing entry instead.
     existing = _IDEMPOTENCY_CACHE.setdefault(key, marker)
     if existing is marker:
         return "reserved", None
-    # Lost the race. An expired leftover is dropped and we retry once; a live
+    # Lost the local race. An expired leftover is dropped and we retry once; a live
     # in-progress marker means busy, a completed payload means hit.
     expires_at = existing.get("expires_at")
     if not isinstance(expires_at, (int, float)) or expires_at <= time.time():
         _IDEMPOTENCY_CACHE.pop(key, None)
-        marker = {"in_progress": True, "expires_at": time.time() + _idem_ttl()}
+        marker = {
+            "in_progress": True,
+            "expires_at": time.time() + _idem_ttl(),
+            "durable": durable_held,
+        }
         existing = _IDEMPOTENCY_CACHE.setdefault(key, marker)
         if existing is marker:
             return "reserved", None
+
+    # Local reservation not taken — hand back any durable claim we hold.
+    if durable_held:
+        _idem_durable_release(store, key)
+
     payload = existing.get("payload")
     if isinstance(payload, dict):
         return "hit", payload
     return "busy", None
 
 
+def _idem_durable_release(store, key: str) -> None:
+    """Best-effort release of a durable in-progress reservation."""
+    if store is None or not key:
+        return
+    release = getattr(store, "release", None)
+    if not callable(release):
+        return
+    try:
+        release(key)
+    except Exception:
+        pass
+
+
 def _idem_release(key: str) -> None:
     """Drop an in-progress reservation on an early-return/failure path.
 
     Only removes the entry when it is still an in-progress marker so a
-    concurrent completion payload is never discarded.
+    concurrent completion payload is never discarded. Also releases the
+    durable reservation when this process took one.
     """
     if not key:
         return
     entry = _IDEMPOTENCY_CACHE.get(key)
-    if entry is not None and entry.get("in_progress") is True:
-        _IDEMPOTENCY_CACHE.pop(key, None)
+    if entry is None or entry.get("in_progress") is not True:
+        return
+    held_durable = entry.get("durable") is True
+    _IDEMPOTENCY_CACHE.pop(key, None)
+    if held_durable:
+        _idem_durable_release(_idempotency_store(), key)
 
 
 def _check_workspace_rate(workspace: str, request_id: str) -> JSONResponse | None:
@@ -448,6 +519,7 @@ async def http_exception_handler(request: Request, exc: HTTPException):
         403: "FORBIDDEN",
         404: "NOT_FOUND",
         409: "CONFLICT",
+        410: "DOCUMENT_DELETED",
         413: "FILE_TOO_LARGE",
         415: "UNSUPPORTED_FORMAT",
         422: "INVALID_INPUT",
@@ -458,6 +530,8 @@ async def http_exception_handler(request: Request, exc: HTTPException):
         code = "UNAUTHORIZED"
     elif detail == "document_not_found":
         code = "DOCUMENT_NOT_FOUND"
+    elif detail == "document_deleted":
+        code = "DOCUMENT_DELETED"
     elif detail == "run_not_found":
         code = "RUN_NOT_FOUND"
     elif detail == "page_not_found":
@@ -843,10 +917,26 @@ def complete_upload(
     # size_bytes is set by put_upload_bytes (API-relative flow). In the
     # presigned flow the client PUTs directly to storage, so it stays None —
     # accept that path when the object is already present; still 409 otherwise.
+    # A 409 must NOT consume the session (retryable after a real PUT).
     if session_row.size_bytes is None and not _store().exists(
         session_row.quarantine_key
     ):
         raise HTTPException(status_code=409, detail="upload_bytes_missing")
+
+    # Atomic claim: DELETE the session row so only one concurrent complete
+    # wins. The loser sees rowcount == 0 and 404s — no double promote, no
+    # double Document row. Claim happens after the 409 gate (which must keep
+    # the session) and before promote/quota so the critical section is
+    # single-winner end to end.
+    with get_session() as session:
+        claimed = session.execute(
+            delete(UploadSession).where(
+                UploadSession.id == upload_id,
+                UploadSession.workspace_id == workspace,
+            )
+        ).rowcount
+    if claimed != 1:
+        raise HTTPException(status_code=404, detail="upload_session_not_found")
 
     # Check quota BEFORE promote so a 507 cannot orphan an object in validated/.
     # Size is already known from put_upload_bytes (session_row.size_bytes).
@@ -942,11 +1032,8 @@ def complete_upload(
                     total_pages=promoted.page_count,
                 )
             )
-            # Consume + delete in one transaction: a second complete then 404s
-            # (same behavior as the old in-process pop).
-            row = session.get(UploadSession, upload_id)
-            if row is not None:
-                session.delete(row)
+            # Session row was already claimed (DELETEd) at the start of
+            # complete_upload; a second concurrent complete 404s on claim.
     except Exception:
         # Compensation: promote already moved the object to validated/; if the
         # DB insert/commit fails, delete the promoted object so it is not
@@ -1083,6 +1170,8 @@ def run_page(
         run = get_run(session, run_id, ws.id)
         if run is None:
             raise HTTPException(status_code=404, detail="run_not_found")
+        if is_run_document_deleted(session, run):
+            raise HTTPException(status_code=410, detail="document_deleted")
         if run.status not in ("succeeded", "review_required"):
             raise HTTPException(status_code=409, detail=f"result_not_ready:{run.status}")
         arts = {a.artifact_type: a.object_key for a in artifacts_for_run(session, run_id)}
@@ -1116,6 +1205,8 @@ def run_page_image(
         run = get_run(session, run_id, ws.id)
         if run is None:
             raise HTTPException(status_code=404, detail="run_not_found")
+        if is_run_document_deleted(session, run):
+            raise HTTPException(status_code=410, detail="document_deleted")
         arts = {a.artifact_type: a.object_key for a in artifacts_for_run(session, run_id)}
         artifact_type = f"page_image_p{page_number:04d}"
         # Prefer the registry row when present; fall back to the worker's
@@ -1252,6 +1343,8 @@ def run_result(
         run = get_run(session, run_id, ws.id)
         if run is None:
             raise HTTPException(status_code=404, detail="run_not_found")
+        if is_run_document_deleted(session, run):
+            raise HTTPException(status_code=410, detail="document_deleted")
         if not run.result_key:
             raise HTTPException(status_code=409, detail=f"result_not_ready:{run.status}")
         key = run.result_key
@@ -1271,6 +1364,8 @@ def run_export(
         run = get_run(session, run_id, ws.id)
         if run is None:
             raise HTTPException(status_code=404, detail="run_not_found")
+        if is_run_document_deleted(session, run):
+            raise HTTPException(status_code=410, detail="document_deleted")
         arts = {a.artifact_type: a.object_key for a in artifacts_for_run(session, run_id)}
         if "markdown" not in arts and format in ("md", "markdown"):
             raise HTTPException(status_code=409, detail="export_not_ready")
@@ -1299,9 +1394,16 @@ def run_artifacts(
         run = get_run(session, run_id, ws.id)
         if run is None:
             raise HTTPException(status_code=404, detail="run_not_found")
+        if is_run_document_deleted(session, run):
+            raise HTTPException(status_code=410, detail="document_deleted")
         return {
             "items": [
-                {"artifact_type": a.artifact_type, "mime_type": a.mime_type, "size_bytes": a.size_bytes}
+                {
+                    "artifact_type": a.artifact_type,
+                    "object_key": a.object_key,
+                    "mime_type": a.mime_type,
+                    "size_bytes": a.size_bytes,
+                }
                 for a in artifacts_for_run(session, run_id)
             ]
         }

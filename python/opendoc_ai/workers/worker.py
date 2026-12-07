@@ -5,8 +5,17 @@ child process (``security.sandbox.run_with_limits``: RLIMIT memory/CPU,
 wall-clock hard-kill, fresh process per job), writes artifacts (upsert by
 ``(processing_run_id, artifact_type)``), and updates run state.
 
-At-least-once semantics: a crash mid-run leaves the run in ``processing``; on
-startup, stale ``processing`` runs are re-queued (see ``requeue_stale``).
+Architecture note (Master Plan §9.2): workers should not own control-plane
+schema — the plan says the Python worker does not write PostgreSQL. Current
+design writes DB directly (``ProcessingRun`` / ``Document`` / ``Artifact``)
+because this MVP has no separate control-plane writer; ADR pending — see
+``docs/decisions/`` (ADR-002 covers the DB-backed queue tradeoff).
+
+At-least-once semantics: a crash mid-run leaves the run in ``processing``;
+stale ``processing`` runs are re-queued (see ``requeue_stale``) on startup
+and periodically from inside the ``run_forever`` loop (see
+``periodic_requeue``) so a long-lived worker also recovers runs orphaned by
+a mid-loop crash of a sibling process.
 
 Poison detection: repeated failures on the same ``(processing_run_id, sha256)``
 stop reparse and mark the run ``failed`` with ``POISON_MESSAGE``.
@@ -30,11 +39,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from opendoc_ai.config import Settings, get_settings
+from opendoc_ai.api.metrics import get_metrics_registry
 from opendoc_ai.db import get_session, init_db
 from opendoc_ai.db.models import Document, DocumentVersion, ProcessingRun
 from opendoc_ai.db.repository import add_artifact, claim_next_run, ensure_workspace
+from opendoc_ai.observability.errors import classify_exception, is_valid_error_code
 from opendoc_ai.observability.logging import configure_logging, get_logger, log_event
 from opendoc_ai.pipeline import run_pipeline as _run_pipeline
+from opendoc_ai.queue.base import build_envelope
 from opendoc_ai.security.sandbox import run_with_limits
 from opendoc_ai.storage.local import LocalObjectStore
 from opendoc_ai.workers.metrics import get_worker_metrics
@@ -55,11 +67,64 @@ _DEFAULT_MAX_MEMORY_MB = 4096
 _DEFAULT_MAX_CPU_SECONDS = 300
 _DEFAULT_POISON_THRESHOLD = 2
 
+# §19.4 codes that describe a terminal condition on the input itself —
+# retrying cannot succeed, so the run must fail immediately.
+PERMANENT_ERROR_CODES = frozenset(
+    {
+        "INVALID_FILE",
+        "PASSWORD_PROTECTED",
+        "UNSUPPORTED_FORMAT",
+        "PAGE_LIMIT_EXCEEDED",
+    }
+)
+
 _logger = get_logger(__name__)
 
 # Consecutive failure counts keyed by (processing_run_id, sha256). In-process
 # state; the DB attempt counter bounds retries across worker restarts.
 _failure_counts: dict[tuple[str, str], int] = {}
+
+# §9.4 worker→API routing keys (events.md / Master Plan §9.4).
+_ROUTING_KEY_BY_EVENT: dict[str, str] = {
+    "document.process.progress": "job.progress",
+    "document.process.succeeded": "job.succeeded",
+    "document.process.failed": "job.failed",
+}
+
+# Optional publish hook for §9.4 events: ``publisher(envelope: dict) -> None``.
+# Set by ``run_forever`` when RabbitMQ is available; None (DB-queue MVP) means
+# events are log-only at INFO — see docs/architecture/events.md.
+_event_publisher = None
+
+
+def _emit_process_event(event_type: str, processing_run_id: str, **fields) -> None:
+    """Emit a §9.4 worker→API event via structured logs (and MQ if hooked).
+
+    Always calls ``log_event`` with ``event_type`` as the event name so the
+    contract is greppable in logs even when no broker is configured. When a
+    publish hook is installed (RabbitMQ path), the same payload is also
+    published under the matching routing key (``job.progress`` / …).
+    """
+    log_event(
+        _logger,
+        event_type,
+        processing_run_id=processing_run_id,
+        **fields,
+    )
+    if _event_publisher is None:
+        return
+    envelope = build_envelope(event_type, processing_run_id, **fields)
+    try:
+        _event_publisher(envelope)
+    except Exception as exc:  # never fail the job on a log/publish hiccup
+        log_event(
+            _logger,
+            "worker.event_publish_failed",
+            _level=logging.WARNING,
+            processing_run_id=processing_run_id,
+            event_type=event_type,
+            error=str(exc)[:200],
+        )
 
 
 class SandboxError(RuntimeError):
@@ -71,11 +136,30 @@ class SandboxError(RuntimeError):
 
 
 def _classify_sandbox_error(message: str) -> str:
+    """Map a sandbox failure message to a §19.4 taxonomy code."""
     if message.startswith("TIMEOUT"):
-        return "SANDBOX_TIMEOUT"
+        return "PARSER_TIMEOUT"
     if message.startswith("CPU_LIMIT") or message.startswith("KILLED") or "MemoryError" in message:
         return "RESOURCE_LIMIT_EXCEEDED"
-    return "PIPELINE_ERROR"
+    return "INTERNAL_ERROR"
+
+
+def classify_job_error(exc: BaseException) -> str:
+    """Map an exception to a §19.4 taxonomy code.
+
+    Priority:
+    1. ``SandboxError.code`` (already a taxonomy code from ``_classify_sandbox_error``).
+    2. Exceptions carrying a ``.code`` attribute that is a valid taxonomy code
+       (e.g. ``ValidationError`` raised inside the pipeline).
+    3. ``classify_exception`` from the observability module (registered mappings).
+    4. Fallback to ``INTERNAL_ERROR`` for anything unknown.
+    """
+    if isinstance(exc, SandboxError):
+        return exc.code
+    code = getattr(exc, "code", None)
+    if isinstance(code, str) and is_valid_error_code(code):
+        return code
+    return classify_exception(exc)
 
 
 def _sandbox_limits() -> dict[str, object]:
@@ -127,6 +211,38 @@ def requeue_stale(session, *, older_than_seconds: int = 600) -> int:
     return count
 
 
+# How often the run_forever loop re-checks for stale ``processing`` runs.
+# Time-based (monotonic clock) rather than iteration-count-based so the
+# cadence holds regardless of how busy the loop is.
+_REQUEUE_INTERVAL_SECONDS = 60.0
+
+
+def maybe_requeue_stale(
+    last_requeue_at: float,
+    *,
+    now: float | None = None,
+    interval_seconds: float = _REQUEUE_INTERVAL_SECONDS,
+) -> tuple[bool, float]:
+    """Periodic stale-run sweep for the ``run_forever`` loop.
+
+    Runs ``requeue_stale`` (a cheap query over ``processing`` rows) at most
+    once per ``interval_seconds`` of monotonic time. Extracted from the loop
+    so tests can drive a tick without entering the infinite loop.
+
+    Returns ``(ran, new_last_requeue_at)``: ``ran`` is True when the sweep
+    executed this tick, and the caller stores the returned timestamp for the
+    next tick.
+    """
+    now = time.monotonic() if now is None else now
+    if now - last_requeue_at < interval_seconds:
+        return False, last_requeue_at
+    with get_session() as session:
+        count = requeue_stale(session)
+    if count:
+        log_event(_logger, "worker.requeue_stale", count=count)
+    return True, now
+
+
 def _apply_run_overrides(settings: Settings, config_json: str | None) -> Settings:
     """Build a per-run Settings with FR-008 overrides from ``config_json``.
 
@@ -175,10 +291,25 @@ def process_one(store: LocalObjectStore) -> bool:
             run.error_message_safe = "Document version missing."
             metrics.record_job_started()
             metrics.record_job_failed()
+            get_metrics_registry().record_job_failed()
+            _emit_process_event(
+                "document.process.failed",
+                run_id,
+                status="failed",
+                error_code="INVALID_FILE",
+                error_message_safe="Document version missing.",
+                attempt=run.attempt,
+                retryable=False,
+                failed_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            )
             return True
         source_key = version.source_object_key
         document_id = version.document_id
         sha256 = version.sha256
+        claimed_attempt = run.attempt
+        claimed_stage = run.stage or "routing"
+        claimed_completed_pages = run.completed_pages or 0
+        claimed_total_pages = run.total_pages or 0
 
     # FR-008: apply per-run config overrides (enable_ocr / render_dpi /
     # render_page_images) for this claimed run only. When config_json carries
@@ -202,6 +333,17 @@ def process_one(store: LocalObjectStore) -> bool:
         processing_run_id=run_id,
         document_id=document_id,
         sha256=sha256,
+    )
+    # §9.4 progress event at claim (stage routing until the pipeline reports more).
+    _emit_process_event(
+        "document.process.progress",
+        run_id,
+        stage=claimed_stage,
+        completed_pages=claimed_completed_pages,
+        total_pages=claimed_total_pages,
+        attempt=claimed_attempt,
+        status="processing",
+        updated_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     )
     job_started = time.monotonic()
     poison_key = (run_id, sha256)
@@ -255,6 +397,7 @@ def process_one(store: LocalObjectStore) -> bool:
                 run = session.get(ProcessingRun, run_id)
                 if run is None:
                     metrics.record_job_succeeded()
+                    get_metrics_registry().record_job_succeeded()
                     metrics.record_pages_processed(len(result.document.pages))
                     metrics.record_duration("job", (time.monotonic() - job_started) * 1000.0)
                     return True
@@ -283,6 +426,7 @@ def process_one(store: LocalObjectStore) -> bool:
             _failure_counts.pop(poison_key, None)
             pages = len(result.document.pages)
             metrics.record_job_succeeded()
+            get_metrics_registry().record_job_succeeded()
             metrics.record_pages_processed(pages)
             metrics.record_duration("job", (time.monotonic() - job_started) * 1000.0)
             log_event(
@@ -292,17 +436,41 @@ def process_one(store: LocalObjectStore) -> bool:
                 status=final_status,
                 pages=pages,
             )
+            _emit_process_event(
+                "document.process.succeeded",
+                run_id,
+                status=final_status,
+                artifact_keys=artifact_types,
+                warnings=list(getattr(result, "warnings", []) or []),
+                metrics_json=json.dumps(result.quality.metrics),
+                quality_status=result.quality.status,
+                completed_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                stage="done",
+                completed_pages=pages,
+                total_pages=pages,
+                attempt=claimed_attempt,
+            )
             return True
         except Exception as exc:
             failures = _failure_counts.get(poison_key, 0) + 1
             _failure_counts[poison_key] = failures
             poison = failures >= _poison_threshold()
-            error_code = exc.code if isinstance(exc, SandboxError) else type(exc).__name__.upper()[:64]
+            error_code = classify_job_error(exc)
+            recorded_code = error_code
+            fail_status = "queued"
+            fail_message = str(exc)[:500]
+            fail_attempt = claimed_attempt
             with get_session() as session:
                 run = session.get(ProcessingRun, run_id)
                 if run is not None:
                     max_attempts = settings.worker_max_attempts
-                    if poison:
+                    if error_code in PERMANENT_ERROR_CODES:
+                        # Terminal input condition: retrying cannot succeed.
+                        run.status = "failed"
+                        run.error_code = error_code
+                        run.error_message_safe = str(exc)[:500]
+                    elif poison:
+                        recorded_code = "POISON_MESSAGE"
                         run.status = "failed"
                         run.error_code = "POISON_MESSAGE"
                         run.error_message_safe = (
@@ -318,9 +486,18 @@ def process_one(store: LocalObjectStore) -> bool:
                         run.error_code = error_code
                         run.error_message_safe = str(exc)[:500]
                     run.completed_at = datetime.now(timezone.utc)
+                    fail_status = run.status
+                    fail_message = run.error_message_safe or str(exc)[:500]
+                    fail_attempt = run.attempt
                     if run.status == "failed":
+                        # Mirror the success path: keep the parent Document from
+                        # being stuck at "processing" when the run fails.
+                        doc = session.get(Document, document_id)
+                        if doc is not None:
+                            doc.status = "failed"
                         _failure_counts.pop(poison_key, None)
             metrics.record_job_failed()
+            get_metrics_registry().record_job_failed()
             metrics.record_duration("job", (time.monotonic() - job_started) * 1000.0)
             log_event(
                 _logger,
@@ -330,8 +507,18 @@ def process_one(store: LocalObjectStore) -> bool:
                 sha256=sha256,
                 failure_count=failures,
                 poison=poison,
-                error_code="POISON_MESSAGE" if poison else error_code,
+                error_code=recorded_code,
                 error=str(exc)[:500],
+            )
+            _emit_process_event(
+                "document.process.failed",
+                run_id,
+                status=fail_status,
+                error_code=recorded_code,
+                error_message_safe=fail_message,
+                attempt=fail_attempt,
+                retryable=fail_status == "queued",
+                failed_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
             )
             return True
 
@@ -393,6 +580,9 @@ def run_forever() -> None:
     with get_session() as session:
         ensure_workspace(session)
         requeue_stale(session)
+    # Startup sweep just ran; start the periodic clock from now so the first
+    # in-loop sweep happens one interval later (not immediately).
+    last_requeue_at = time.monotonic()
     from opendoc_ai.storage.factory import get_store
     store = get_store()
     log_event(
@@ -403,15 +593,26 @@ def run_forever() -> None:
 
     # Prefer RabbitMQ consume when OPENDOC_RABBITMQ_URL is set (ADR-006);
     # on any mid-loop failure, close the queue and fall back to DB polling.
+    global _event_publisher
     mq = _try_rabbitmq_queue(settings)
-    if mq is None and settings.rabbitmq_url:
-        log_event(
-            _logger,
-            "worker.rabbitmq_fallback_db",
-            _level=logging.WARNING,
-            error_code="QUEUE_FALLBACK",
-            reason="using DB claim path",
-        )
+    if mq is not None:
+        # Publish §9.4 worker→API events via queue.publish when RabbitMQ is live.
+        def _publish_event(envelope: dict) -> None:
+            event_type = str(envelope.get("event_type") or "")
+            routing_key = _ROUTING_KEY_BY_EVENT.get(event_type, settings.rabbitmq_queue)
+            mq.publish(routing_key, envelope)
+
+        _event_publisher = _publish_event
+    else:
+        _event_publisher = None
+        if settings.rabbitmq_url:
+            log_event(
+                _logger,
+                "worker.rabbitmq_fallback_db",
+                _level=logging.WARNING,
+                error_code="QUEUE_FALLBACK",
+                reason="using DB claim path",
+            )
 
     while True:
         worked = False
@@ -443,6 +644,11 @@ def run_forever() -> None:
                 except Exception:
                     pass
                 mq = None
+                _event_publisher = None
+
+        # Periodic stale-run sweep: runs left in ``processing`` by a crash
+        # are returned to ``queued`` without waiting for a worker restart.
+        _requeue_ran, last_requeue_at = maybe_requeue_stale(last_requeue_at)
 
         if not worked:
             worked = process_one(store)

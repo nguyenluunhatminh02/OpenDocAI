@@ -437,8 +437,9 @@ def test_artifacts_same_workspace_lists_seeded_items(app_client, make_run):
     assert resp.status_code == 200, resp.text
     items = resp.json()["items"]
     assert len(items) == 1
-    assert set(items[0]) == {"artifact_type", "mime_type", "size_bytes"}
+    assert set(items[0]) == {"artifact_type", "object_key", "mime_type", "size_bytes"}
     assert items[0]["artifact_type"] == "manifest"
+    assert items[0]["object_key"] == f"runs/{run_id}/manifest"
     assert items[0]["mime_type"] == "application/json"
     assert items[0]["size_bytes"] == 10
 

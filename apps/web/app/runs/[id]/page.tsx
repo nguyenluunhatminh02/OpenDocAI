@@ -482,6 +482,11 @@ export default function RunPage() {
               <div className="mt-4 grid gap-6 lg:grid-cols-[1fr_320px]">
                 <PageViewer
                   page={pageFetch.page}
+                  imageUrl={
+                    pageFetch.page.rendered_image_key
+                      ? `${API_BASE}/api/v1/runs/${encodeURIComponent(runId)}/pages/${selectedPageNum}/image`
+                      : null
+                  }
                   selectedElementId={selectedElement?.id ?? null}
                   onSelectElement={handleSelectElement}
                 />

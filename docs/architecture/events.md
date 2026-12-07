@@ -103,13 +103,20 @@ Rules:
   `python/opendoc_ai/queue/base.py` (used by `tests/test_queue_rabbitmq.py`).
 - `python/opendoc_ai/queue/rabbitmq.py` can publish/consume these envelopes
   when `pika` + `OPENDOC_RABBITMQ_URL` are present.
-- The worker loop (`python/opendoc_ai/workers/worker.py`) does **not** publish
-  worker→API events yet. It writes run state and artifacts directly to the DB
-  / object store (`add_artifact`, `ProcessingRun.status`). Progress is observed
-  by polling (`GET /api/v1/runs/{id}`) or SSE (§5 below), not by MQ fan-out.
-- Wire-up of `document.process.*` publish from the worker (and an API-side
-  consumer that upserts on those events) is an integrator task — the contract
-  above is what those publishers/consumers must emit and accept.
+- The worker loop (`python/opendoc_ai/workers/worker.py`) **always** emits the
+  three `document.process.*` events via structured `log_event` (event name =
+  the `event_type` above; payload carries the §9.4 fields —
+  `processing_run_id`, `status`, `artifact_keys` when available, etc.) so the
+  contract is greppable in logs even without a broker. Run state and artifacts
+  are still written directly to the DB / object store (`add_artifact`,
+  `ProcessingRun.status`); progress is also observable by polling
+  (`GET /api/v1/runs/{id}`) or SSE (§5 below).
+- When RabbitMQ is configured and available, `run_forever` installs a publish
+  hook (`queue.publish`) that fans the same envelopes out under routing keys
+  `job.progress` / `job.succeeded` / `job.failed`. Without a broker the events
+  are log-only at INFO (DB-queue MVP, ADR-002).
+- An API-side consumer that upserts on those events is still an integrator
+  task — the contract above is what those consumers must accept.
 
 ---
 
@@ -199,8 +206,9 @@ exactly-once transport.
 
 ### 6.4 What is *not* idempotent yet
 
-- Worker does not publish `document.process.*` events; there is no MQ-side
-  consumer upsert loop in the API today.
+- Worker always **logs** `document.process.*` via `log_event`, and publishes
+  them only when RabbitMQ is configured; there is no API-side MQ consumer
+  upsert loop in the API today.
 - SSE is read-only over the DB; it does not participate in write idempotency.
 
 ---

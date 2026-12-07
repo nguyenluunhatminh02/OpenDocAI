@@ -20,6 +20,11 @@ therefore never touches the network.
 
 ``llm_client`` is any object exposing::
 
+    chat_json(system: str, user: str) -> str | dict
+
+(preferred; :class:`opendoc_ai.extraction.llm_client.LlmClient` and the
+pipeline gate's bridge both implement it) or the legacy hook::
+
     complete(system: str, user: str) -> str | dict
 
 returning either raw JSON text or a dict such as ``{"content": "...",
@@ -163,10 +168,10 @@ class LlmKieExtractor:
     Parameters
     ----------
     llm_client:
-        Object exposing ``complete(system, user)``.  ``None`` (or an unset
-        provider) makes :meth:`extract` raise :class:`ConfigError`, so the
-        caller must gate on ``OPENDOC_LLM_PROVIDER`` before reaching the
-        network path.
+        Object exposing ``chat_json(system, user)`` (preferred) or the legacy
+        ``complete(system, user)``.  ``None`` (or an unset provider) makes
+        :meth:`extract` raise :class:`ConfigError`, so the caller must gate on
+        ``OPENDOC_LLM_PROVIDER`` before reaching the network path.
     prompt_version:
         Version tag recorded in the result for cost/quality tracking.
     instruct_tag:
@@ -230,7 +235,12 @@ class LlmKieExtractor:
         prompt = build_extraction_prompt(
             elements, list(field_hints), instruct_tag=self.instruct_tag
         )
-        response = client.complete(system=prompt["system"], user=prompt["user"])
+        # Prefer the real client interface (chat_json); keep ``complete`` as a
+        # legacy fallback for lightweight fakes/adapters.
+        if hasattr(client, "chat_json"):
+            response = client.chat_json(system=prompt["system"], user=prompt["user"])
+        else:
+            response = client.complete(system=prompt["system"], user=prompt["user"])
         payload, usage = _coerce_payload(response)
 
         raw_fields = self._extract_raw_fields(payload)

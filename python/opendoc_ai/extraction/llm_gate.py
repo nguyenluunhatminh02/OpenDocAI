@@ -21,6 +21,8 @@ from typing import Any
 
 import httpx
 
+from opendoc_ai.extraction import llm_extractor
+
 __all__ = [
     "LlmError",
     "LlmClient",
@@ -103,6 +105,58 @@ class LlmClient:
         self.temperature = getattr(settings, "llm_temperature", 0.0)
         self.extra_headers = _coerce_extra_headers(getattr(settings, "llm_extra_headers", None))
         self.provider = getattr(settings, "llm_provider", None)
+        # Raw payload from the last chat_json call (original JSON value types).
+        self.last_payload: Any = None
+
+    def chat_json(self, system: str, user: str, schema_hint: str = "") -> Any:
+        """``chat_json`` bridge for :class:`llm_extractor.LlmKieExtractor`.
+
+        Builds a two-message chat payload, delegates to :meth:`chat_completion`
+        (the single HTTP entry point tests and production share), parses the
+        OpenAI-style envelope, and normalizes a legacy flat
+        ``{"field": value}`` body into the extractor's ``{"fields": [...]}``
+        shape.  The un-normalized payload is kept on :attr:`last_payload` so
+        callers can merge values without losing JSON number types (the
+        extractor coerces non-strings to ``str`` for groundedness checks).
+        """
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+        response = self.chat_completion(messages)
+
+        try:
+            content = response["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as e:
+            raise LlmError("LLM response missing expected fields") from e
+
+        if isinstance(content, str):
+            try:
+                payload = json.loads(content)
+            except json.JSONDecodeError as e:
+                raise LlmError("LLM response is not valid JSON") from e
+        else:
+            payload = content
+
+        self.last_payload = payload
+
+        # Legacy flat {"field": value} → structured fields for llm_extractor.
+        if isinstance(payload, dict) and not isinstance(payload.get("fields"), list):
+            return {
+                "fields": [
+                    {
+                        "name": str(name),
+                        "value": value,
+                        "status": "found" if value is not None else "not_found",
+                        "evidence_element_id": None,
+                        "page": None,
+                        "confidence": None,
+                    }
+                    for name, value in payload.items()
+                ],
+                "usage": payload.get("usage") or {},
+            }
+        return payload
 
     def chat_completion(self, messages: list[dict], **kwargs) -> dict:
         """Call chat completions endpoint and return response dict.
@@ -226,6 +280,103 @@ def validate_extraction(result: dict[str, Any], field_hints: list[str]) -> dict[
     return validated
 
 
+def _collect_document_evidence(document: Any) -> tuple[set[str], list[str]]:
+    """Collect element IDs and normalized text from document for evidence validation.
+
+    Returns (valid_element_ids, normalized_texts) where normalized_texts are
+    NFC-normalized and case-folded for substring matching (groundedness check).
+    """
+    import unicodedata
+
+    valid_ids: set[str] = set()
+    normalized_texts: list[str] = []
+
+    pages = getattr(document, "pages", None)
+    if pages is not None:
+        for page in pages:
+            for element in getattr(page, "elements", []) or []:
+                eid = getattr(element, "id", None)
+                if eid is not None:
+                    valid_ids.add(str(eid))
+                text = getattr(element, "text", "") or ""
+                if text.strip():
+                    normalized_texts.append(
+                        unicodedata.normalize("NFC", text).casefold()
+                    )
+        return valid_ids, normalized_texts
+
+    if isinstance(document, (list, tuple)):
+        for item in document:
+            if isinstance(item, dict):
+                eid = item.get("id") or item.get("element_id")
+                if eid is not None:
+                    valid_ids.add(str(eid))
+                text = str(item.get("text", "") or "")
+                if text.strip():
+                    normalized_texts.append(
+                        unicodedata.normalize("NFC", text).casefold()
+                    )
+            else:
+                eid = getattr(item, "id", None)
+                if eid is not None:
+                    valid_ids.add(str(eid))
+                text = getattr(item, "text", "") or ""
+                if text.strip():
+                    normalized_texts.append(
+                        unicodedata.normalize("NFC", text).casefold()
+                    )
+        return valid_ids, normalized_texts
+
+    return valid_ids, normalized_texts
+
+
+def _validate_evidence_grounding(
+    merged: dict[str, Any],
+    valid_ids: set[str],
+    normalized_texts: list[str],
+) -> dict[str, Any]:
+    """Post-validate evidence_element_id and groundedness for LLM results.
+
+    Rules (Master Plan 14.4):
+    - evidence_element_id must exist in document (valid_ids); if not, it is
+      cleared and marked ``evidence_valid=False``.
+    - When the document exposes element IDs (``valid_ids`` non-empty), LLM-sourced
+      string values are checked for groundedness (NFC + casefold substring).
+      ``grounded`` is recorded as a metadata flag; values are NOT demoted here
+      (merge/conflict rules already govern value precedence).
+    - Document text is untrusted; we validate, never trust.
+    """
+    import unicodedata
+
+    structured = bool(valid_ids)
+    for field_name, field_data in merged.items():
+        if field_name == "llm" or not isinstance(field_data, dict):
+            continue
+
+        # Rule 4: evidence_element_id must exist in the document.
+        evidence_id = field_data.get("evidence_element_id")
+        if evidence_id is not None:
+            if str(evidence_id) not in valid_ids:
+                field_data["evidence_element_id"] = None
+                field_data["evidence_valid"] = False
+            else:
+                field_data["evidence_valid"] = True
+
+        # Groundedness only when we have a closed element-id set (canonical docs).
+        if not structured:
+            continue
+        if field_data.get("source") != "llm":
+            continue
+
+        value = field_data.get("value")
+        if value is None or not isinstance(value, str) or not value.strip():
+            continue
+        needle = unicodedata.normalize("NFC", value).casefold()
+        field_data["grounded"] = any(needle in haystack for haystack in normalized_texts)
+
+    return merged
+
+
 def _extract_document_text(document: Any) -> str:
     """Extract plain text from a document object.
 
@@ -265,6 +416,60 @@ def _extract_document_text(document: Any) -> str:
         return document
 
     return ""
+
+
+class _TextElement:
+    """Minimal element exposing ``id``/``text`` for llm_extractor prompts."""
+
+    def __init__(self, text: str, element_id: str = "doc_0") -> None:
+        self.id = element_id
+        self.text = text
+        self.page_number = 1
+
+
+class _TextPage:
+    def __init__(self, elements: list[_TextElement]) -> None:
+        self.elements = elements
+
+
+class _TextDocument:
+    """Single-page wrapper so plain text/list docs work with llm_extractor."""
+
+    def __init__(self, text: str) -> None:
+        self.pages = [_TextPage([_TextElement(text)])]
+
+
+def _as_extractor_document(document: Any, doc_text: str) -> Any:
+    """Coerce ``document`` into a shape :mod:`llm_extractor` can prompt.
+
+    Canonical documents (``.pages``) are passed through unchanged so evidence
+    ids stay real. Plain strings and list-shaped docs are wrapped as a single
+    synthetic element holding the flattened text.
+    """
+    if getattr(document, "pages", None) is not None:
+        return document
+    return _TextDocument(doc_text)
+
+
+def _raw_field_values(raw: Any, ext_result: dict[str, Any]) -> dict[str, Any]:
+    """Flatten a chat_json payload to ``{field: value}`` preserving JSON types.
+
+    Prefers the un-normalized ``last_payload`` (numbers stay int/float); falls
+    back to the extractor's structured fields (values may be str-coerced).
+    """
+    if isinstance(raw, dict) and not isinstance(raw.get("fields"), list):
+        return raw
+    if isinstance(raw, dict) and isinstance(raw.get("fields"), list):
+        out: dict[str, Any] = {}
+        for item in raw["fields"]:
+            if isinstance(item, dict) and item.get("name") is not None:
+                out[str(item["name"])] = item.get("value")
+        return out
+    out = {}
+    for item in ext_result.get("fields") or []:
+        if isinstance(item, dict) and item.get("name") is not None:
+            out[str(item["name"])] = item.get("value")
+    return out
 
 
 def maybe_llm_extract(
@@ -311,10 +516,18 @@ def maybe_llm_extract(
         if not doc_text.strip():
             return {**existing_kie, "llm": {"status": "skipped", "reason": "empty_document"}}
 
-        client = LlmClient(settings)
-        extractor = LlmKieExtractor(client)
+        # Collect document evidence for post-validation (Master Plan 14.4 rules 4/5/8)
+        valid_ids, normalized_texts = _collect_document_evidence(document)
 
-        llm_result = extractor.extract(doc_text, field_hints)
+        client = LlmClient(settings)
+        # llm_extractor owns the LLM call (via chat_json) and the defensive
+        # evidence-id / groundedness post-validation (Master Plan 14.4).
+        extractor = llm_extractor.LlmKieExtractor(client)
+        ext_result = extractor.extract(_as_extractor_document(document, doc_text), field_hints)
+
+        # Merge from the raw payload so JSON number types survive; the
+        # extractor coerces non-strings to str for groundedness matching.
+        llm_result = _raw_field_values(client.last_payload, ext_result)
         validated = validate_extraction(llm_result, field_hints)
 
         merged = dict(existing_kie)
@@ -357,6 +570,10 @@ def maybe_llm_extract(
                         }
 
         merged["llm"] = llm_metadata
+
+        # Post-validate evidence and groundedness (Master Plan 14.4)
+        merged = _validate_evidence_grounding(merged, valid_ids, normalized_texts)
+
         return merged
 
     except LlmError as e:

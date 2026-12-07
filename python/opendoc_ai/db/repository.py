@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -80,6 +80,19 @@ def get_run(session: Session, run_id: str, workspace_id: str) -> ProcessingRun |
     )
 
 
+def is_run_document_deleted(session: Session, run: ProcessingRun) -> bool:
+    """Check if the parent document of a run has been soft-deleted.
+
+    Traverses run -> document_version -> document and checks deleted_at.
+    Returns False if the version or document is missing (defensive).
+    """
+    version = session.get(DocumentVersion, run.document_version_id)
+    if version is None:
+        return False
+    doc = session.get(Document, version.document_id)
+    return doc is not None and doc.deleted_at is not None
+
+
 def list_runs(session: Session, document_id: str, workspace_id: str) -> list[ProcessingRun]:
     version_ids = [
         v.id
@@ -100,21 +113,51 @@ def list_runs(session: Session, document_id: str, workspace_id: str) -> list[Pro
 
 
 def claim_next_run(session: Session) -> ProcessingRun | None:
-    """Atomically-ish claim one queued run (SQLite-safe for a single worker)."""
-    run = session.scalar(
-        select(ProcessingRun)
-        .where(ProcessingRun.status == "queued")
-        .order_by(ProcessingRun.created_at.asc())
-        .limit(1)
-        .with_for_update(skip_locked=True)
-    )
-    if run is None:
-        return None
-    run.status = "processing"
-    run.attempt += 1
-    run.started_at = datetime.now(timezone.utc)
-    session.flush()
-    return run
+    """Atomically claim the oldest queued run.
+
+    ``SELECT ... FOR UPDATE SKIP LOCKED`` is a no-op on SQLite: the dialect
+    drops the clause, so two workers could read the same queued row and both
+    mark it processing. The claim is therefore made optimistic and portable:
+
+    1. SELECT the oldest queued run (``FOR UPDATE SKIP LOCKED`` still helps
+       PostgreSQL skip rows a peer already locked).
+    2. UPDATE ... WHERE id = ? AND status = 'queued' and require rowcount == 1.
+    3. On rowcount == 0 another worker won the race; re-read and retry.
+
+    Works identically on SQLite and PostgreSQL; the row is claimed exactly once.
+    """
+    for _ in range(10):
+        run = session.scalar(
+            select(ProcessingRun)
+            .where(ProcessingRun.status == "queued")
+            .order_by(ProcessingRun.created_at.asc())
+            .limit(1)
+            .with_for_update(skip_locked=True)  # honoured on PostgreSQL only
+        )
+        if run is None:
+            return None
+
+        # Optimistic claim: the WHERE status='queued' guard is the mutex.
+        result = session.execute(
+            update(ProcessingRun)
+            .where(ProcessingRun.id == run.id, ProcessingRun.status == "queued")
+            .values(
+                status="processing",
+                attempt=ProcessingRun.attempt + 1,
+                started_at=datetime.now(timezone.utc),
+            )
+            # Sync the identity map ourselves (below) instead of relying on
+            # RETURNING/evaluate strategies that differ per backend.
+            .execution_options(synchronize_session=False)
+        )
+        # Drop the pre-claim snapshot so the returned object reflects the
+        # UPDATE, and so a lost race re-reads the winner's committed state.
+        session.expire(run)
+        if result.rowcount == 1:
+            session.refresh(run)
+            return run
+        # Lost the race to another worker: loop and pick the next candidate.
+    return None
 
 
 def add_artifact(

@@ -209,7 +209,7 @@ class TestWorkerSurvivesSandboxFailures:
         worker_module.process_one(store)
         s, code, _ = _run_status(run_id)
         assert s == "queued"
-        assert code == "SANDBOX_TIMEOUT"
+        assert code == "PARSER_TIMEOUT"
 
 
 class TestPoisonDetection:
@@ -279,11 +279,11 @@ class TestWorkerMetricsWiring:
 
 class TestSandboxClassification:
     def test_classify_sandbox_error_branches(self):
-        assert worker_module._classify_sandbox_error("TIMEOUT: exceeded 5s") == "SANDBOX_TIMEOUT"
+        assert worker_module._classify_sandbox_error("TIMEOUT: exceeded 5s") == "PARSER_TIMEOUT"
         assert worker_module._classify_sandbox_error("CPU_LIMIT: exceeded 5s") == "RESOURCE_LIMIT_EXCEEDED"
         assert worker_module._classify_sandbox_error("KILLED: signal 9") == "RESOURCE_LIMIT_EXCEEDED"
         assert worker_module._classify_sandbox_error("MemoryError: oom") == "RESOURCE_LIMIT_EXCEEDED"
-        assert worker_module._classify_sandbox_error("RuntimeError: boom") == "PIPELINE_ERROR"
+        assert worker_module._classify_sandbox_error("RuntimeError: boom") == "INTERNAL_ERROR"
 
 
 def _crash_child():
@@ -338,7 +338,7 @@ class TestRealSandboxWorkerRegression:
         assert worker_module.process_one(store) is True
         status1, code1, _ = _run_status(run1)
         assert status1 == "queued"
-        assert code1 == "PIPELINE_ERROR"
+        assert code1 == "INTERNAL_ERROR"
 
         assert worker_module.process_one(store) is True
         assert _run_status(run1)[0] in ("succeeded", "review_required")

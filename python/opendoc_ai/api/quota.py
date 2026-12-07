@@ -6,13 +6,14 @@ Two helpers that the control plane can call at upload time:
   bytes for a workspace (read-only, no side effects).
 * :func:`enforce_quota` — raise :class:`QuotaExceeded` when ``used + incoming``
   would exceed ``OPENDOC_QUOTA_BYTES_PER_WORKSPACE``. No-op when the setting
-  is ``None`` (unlimited).
+  is ``None`` or ``0`` (unlimited), matching ``.env.example``.
 
 And a small in-process sliding-window rate limiter:
 
 * :func:`check_rate` — returns ``True`` if the workspace is under
   ``OPENDOC_RATE_LIMIT_RPM`` for the last 60 seconds, ``False`` otherwise.
-  No-op (always ``True``) when the setting is ``None``.
+  No-op (always ``True``) when the setting is ``None`` or ``0`` (unlimited),
+  matching ``.env.example``.
 
 These helpers are deliberately *not* mounted into ``app.py``; the integrator
 wires them into the upload path.
@@ -86,10 +87,11 @@ def workspace_usage_bytes(session: Session, ws_id: str) -> int:
 def enforce_quota(session: Session, ws_id: str, incoming_bytes: int) -> None:
     """Raise :class:`QuotaExceeded` if ``used + incoming`` exceeds the quota.
 
-    No-op when ``OPENDOC_QUOTA_BYTES_PER_WORKSPACE`` is ``None`` (unlimited).
+    No-op when ``OPENDOC_QUOTA_BYTES_PER_WORKSPACE`` is ``None`` or ``0``
+    (both mean unlimited, per ``.env.example``).
     """
     quota = get_settings().quota_bytes_per_workspace
-    if quota is None:
+    if quota is None or int(quota) <= 0:
         return
     used = workspace_usage_bytes(session, ws_id)
     incoming = max(0, int(incoming_bytes))
@@ -119,13 +121,13 @@ def check_rate(ws_id: str, now: float | None = None) -> bool:
     Denied requests are *not* recorded, matching ``SlidingWindowRateLimiter``.
 
     Disabled (always returns ``True``) when ``OPENDOC_RATE_LIMIT_RPM`` is
-    ``None``.
+    ``None`` or ``0`` (both mean unlimited, per ``.env.example``).
 
     ``now`` is optional and exists for deterministic tests; when omitted the
     process-wide monotonic clock is used.
     """
     limit = get_settings().rate_limit_rpm
-    if limit is None:
+    if limit is None or int(limit) <= 0:
         return True
 
     if now is None:

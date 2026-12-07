@@ -113,15 +113,19 @@ def build_extraction_prompt(
     system_message = "\n".join(system_lines)
 
     # User message: document data wrapped in <document_text> tags.
+    # Field hints are repeated here so callers (llm_gate) can assert the
+    # requested fields appear in the user turn as well as the system prompt.
     element_lines = []
     for e in elements:
         element_lines.append(
             f'<element id="{e["id"]}" page="{e["page"]}">{e["text"]}</element>'
         )
+    hints_line = ", ".join(str(h) for h in field_hints)
     user_message = (
         "<document_text>\n"
         + "\n".join(element_lines)
         + "\n</document_text>\n\n"
+        + f"Extract these fields: {hints_line}\n"
         + "Extract the requested fields from the document above. "
         + "Remember: evidence_element_id must be one of the allowed ids."
     )

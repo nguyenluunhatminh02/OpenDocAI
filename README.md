@@ -185,6 +185,8 @@ opendoc validate tests/fixtures/simple.pdf
 
 ```bash
 cp .env.example .env          # every value has a safe default
+mkdir -p data                 # containers run as uid 10001 — host ./data must be writable by it:
+                              #   sudo chown -R 10001:10001 data   (or chmod -R a+rwX data)
 docker compose up --build     # api :8000, web :3000, SQLite under ./data
 ```
 
@@ -198,6 +200,15 @@ docker compose --profile s3 up --build         # SeaweedFS (not MinIO), then set
 Images build from `infra/docker/Dockerfile.{api,worker,web}`. The API image sets
 `OPENDOC_DATA_DIR=/data` and an absolute SQLite URL so `api` and `worker`
 containers sharing a `/data` volume use the same database.
+
+**Host `./data` ownership:** containers run as uid/gid `10001` (`opendoc`).
+Compose bind-mounts host `./data` and does **not** chmod/chown it — fix
+ownership once before the first start (`sudo chown -R 10001:10001 data`), or
+the API/worker will fail to write SQLite and object files.
+
+**TLS:** set both `OPENDOC_TLS_CERTFILE` and `OPENDOC_TLS_KEYFILE` (paths
+inside the container) and the API entrypoint appends
+`--ssl-certfile/--ssl-keyfile` to uvicorn.
 
 ---
 
@@ -411,7 +422,7 @@ and is tested but does not fully meet the plan's wording.
 | §16.2 | Public dataset integration (FUNSD/SROIE/…) | **Partial** | CORD + SROIE 20-row reference subsets downloaded (licenses in `THIRD_PARTY_DATASETS.md`); FUNSD/DocVQA/etc. not present. |
 | §17.3 | seccomp / no-network / read-only rootfs for parsers | **Partial** | RLIMIT memory/CPU/wall-clock + hard kill + poison detection implemented; seccomp/network isolation is a deployment concern not enforced by code. |
 | §17.2 | Rate limit / quota | **Partial** | Middleware + helpers wired (`OPENDOC_RATE_LIMIT_*`, `OPENDOC_QUOTA_BYTES_PER_WORKSPACE`), but limit state is in-process per replica — a shared store (e.g. Redis) for a distributed/global limit is not implemented. |
-| §17.4 | Soft-delete → physical object GC | **Missing** | `DELETE /documents/{id}` sets `deleted_at` only; original PDFs and run artifacts are intentionally retained until a follow-up retention/GC job lands. |
+| FR-009 / §17.5 | Document/artifact deletion per retention policy | **Partial** | Soft-delete hides content: document detail/list/reprocess → 404; run content endpoints → 410 `document_deleted`; RAG search excludes soft-deleted docs. Physical object GC + retention job still missing — original PDFs and run artifacts are retained until a follow-up job lands (plan requires confirming objects vanish from storage, not just the row). FR-009 is not done. |
 | §17.6 | TLS, encryption at rest, secret manager | **Partial** | TLS helpers (`api/tls.py`, `scripts/gen_dev_certs.py`) and AES-GCM `security/encrypt.py` + `security/secrets.py` exist and are tested; when `OPENDOC_ENCRYPTION_KEY` is set, `storage/factory.get_store()` wraps the store in `EncryptedObjectStore` so put/get are encrypted (API and worker both use `get_store()`); TLS not enabled unless `OPENDOC_TLS_*` set. |
 | §19.2 | Prometheus-style `/metrics` endpoint | **Works** | `/metrics` mounted (Prometheus text format) + `MetricsMiddleware` records per-method request counts/latency; worker job counters and queue depth gauges exposed. |
 | §19.3 | Distributed tracing wired | **Partial** | `start_span`/`span_context` wired with a no-op fallback; spans are emitted only when OpenTelemetry is installed and a tracer is configured. |
@@ -422,7 +433,7 @@ and is tested but does not fully meet the plan's wording.
 | — | Full BFF auth (user sessions on the Next.js proxy) | **Missing** | `/api/proxy/[...path]` injects the server-side `OPENDOC_API_KEY` so the browser never holds the secret, but there is no end-user login/session layer on the BFF itself. |
 | — | Distributed rate limiting | **Missing** | See §17.2 — limiter buckets live in process memory; multi-replica effective limits multiply by replica count. |
 | — | Idempotency concurrency across replicas | **Partial** | See §13.4 — in-process reservation is single-process only; durable `IdempotencyStore` has no cross-process compare-and-swap. |
-| — | Physical object deletion after soft-delete | **Missing** | See §17.4 — storage objects retained until a retention/GC job is implemented. |
+| — | Physical object deletion after soft-delete | **Missing** | See FR-009 — soft-delete only hides content (410 on run content endpoints, RAG filtered); storage objects retained until a retention/GC job is implemented. |
 
 ---
 

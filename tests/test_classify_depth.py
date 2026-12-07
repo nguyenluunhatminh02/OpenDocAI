@@ -469,10 +469,25 @@ class TestClassifyAuthz:
             )
         _assert_error_envelope(resp, status=401, code="UNAUTHORIZED")
 
-    def test_global_key_without_registry_returns_401(self, isolated_env, store, monkeypatch):
-        """Global key alone must not authorize (no workspace binding)."""
+    def test_single_key_without_registry_allowed(self, isolated_env, store, monkeypatch):
+        """OPENDOC_API_KEY alone is the whole registry — accepted (single-key mode)."""
         monkeypatch.setenv("OPENDOC_API_KEY", "main")
         monkeypatch.delenv("OPENDOC_API_KEYS", raising=False)
+        _seed_ready_run(canonical=_canonical("HÓA ĐƠN"))
+        client = _build_client(monkeypatch)
+        with client:
+            resp = client.post(
+                "/api/v1/runs/run_cls_depth/classify",
+                headers={"X-API-Key": "main"},
+            )
+        assert resp.status_code == 200, resp.text
+
+    def test_global_key_not_in_nonempty_registry_returns_401(
+        self, isolated_env, store, monkeypatch
+    ):
+        """Non-empty registry without the global key → 401 (registry enforced)."""
+        monkeypatch.setenv("OPENDOC_API_KEY", "main")
+        monkeypatch.setenv("OPENDOC_API_KEYS", "other:default:owner")
         client = _build_client(monkeypatch)
         with client:
             resp = client.post(

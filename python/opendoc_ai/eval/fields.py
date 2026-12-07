@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 
@@ -50,6 +51,31 @@ _CURRENCY_SUFFIX_RE = re.compile(
 # a thousands/decimal separator.  This prevents identifiers such as
 # ``HD-001`` from being mistaken for numbers.
 _NUMERIC_BODY_RE = re.compile(r"^-?\d[\d.,]*$")
+
+
+def _is_thousands_group(whole: str, frac: str) -> bool:
+    """Decide whether ``whole + sep + frac`` is a grouped thousands amount.
+
+    Vietnamese / European grouping writes ``1.500`` for 1500, but the very
+    same shape is also a legitimate decimal (``1.085``).  A 3-digit
+    fractional part is therefore treated as a thousands group ONLY when all
+    of the following hold:
+
+    * both parts are pure digits (the callers already checked the length);
+    * the whole part does not start with a zero digit and is not just
+      ``0`` — so ``0.085`` stays a decimal instead of collapsing to 85;
+    * the fraction does not start with a zero digit — so ``1.085`` stays a
+      decimal — with one carve-out: an all-zero fraction (``1.000``) is
+      unambiguously written as grouped thousands and is kept as such
+      (e.g. ``-1.000`` -> ``-1000``).
+    """
+    if not (whole.isdigit() and frac.isdigit()):
+        return False
+    if not whole or whole[0] == "0":
+        return False  # covers whole == "0" as well
+    if frac[0] == "0" and frac != "000":
+        return False
+    return True
 
 
 def _try_parse_number(text: str) -> int | float | None:
@@ -89,7 +115,7 @@ def _try_parse_number(text: str) -> int | float | None:
             body = "".join(parts)  # multiple dots => thousands separators
         else:
             whole, frac = parts
-            if len(frac) == 3 and whole.isdigit() and frac.isdigit() and len(whole) > 0:
+            if len(frac) == 3 and _is_thousands_group(whole, frac):
                 body = whole + frac  # Vietnamese style: 1.500 => 1500
     elif "," in body:
         parts = body.split(",")
@@ -97,7 +123,7 @@ def _try_parse_number(text: str) -> int | float | None:
             body = "".join(parts)
         else:
             whole, frac = parts
-            if len(frac) == 3 and whole.isdigit() and frac.isdigit() and len(whole) > 0:
+            if len(frac) == 3 and _is_thousands_group(whole, frac):
                 body = whole + frac
             else:
                 body = whole + "." + frac
@@ -142,8 +168,14 @@ def _try_parse_date(text: str) -> str | None:
             if year < 100:
                 year += 2000 if year < 70 else 1900
 
-    # Validate ranges.
+    # Reject impossible calendar dates: ``datetime.date`` raises ValueError
+    # for out-of-range fields AND for dates that do not exist (e.g.
+    # 31/02/2024, 2024-02-31, 2023-02-29).
     if not (1 <= month <= 12 and 1 <= day <= 31 and 1900 <= year <= 2199):
+        return None
+    try:
+        date(year, month, day)
+    except ValueError:
         return None
     return f"{year:04d}-{month:02d}-{day:02d}"
 

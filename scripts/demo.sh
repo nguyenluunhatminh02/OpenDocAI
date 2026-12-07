@@ -50,16 +50,23 @@ export PYTHONPATH="$PROJECT_ROOT/python${PYTHONPATH:+:$PYTHONPATH}"
 TMP_DATA="$(mktemp -d "${TMPDIR:-/tmp}/opendoc-demo-XXXXXX")"
 
 # ---------------------------------------------------------------------------
-# Cleanup trap — always kill the server and remove the temp dir.
+# Cleanup trap — always kill the server/worker and remove the temp dir.
 # ---------------------------------------------------------------------------
 SERVER_PID=""
-cleanup() {
-  if [[ -n "$SERVER_PID" ]] && kill -0 "$SERVER_PID" 2>/dev/null; then
+WORKER_PID=""
+_cleanup_process() {
+  local pid="$1"
+  local name="$2"
+  if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
     echo ""
-    echo "Stopping server (PID $SERVER_PID)..."
-    kill "$SERVER_PID" 2>/dev/null || true
-    wait "$SERVER_PID" 2>/dev/null || true
+    echo "Stopping $name (PID $pid)..."
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
   fi
+}
+cleanup() {
+  _cleanup_process "$WORKER_PID" "worker"
+  _cleanup_process "$SERVER_PID" "server"
   if [[ "$KEEP" != "1" ]]; then
     rm -rf "$TMP_DATA"
   else
@@ -87,7 +94,14 @@ uvicorn opendoc_ai.api.app:app --host 127.0.0.1 --port "$PORT" --log-level warni
   > "$SERVER_LOG" 2>&1 &
 SERVER_PID=$!
 
+# Start the background worker with the same env — without it, uploaded runs
+# stay queued forever (the API only enqueues; the worker claims and executes).
+WORKER_LOG="$TMP_DATA/worker.log"
+python -m opendoc_ai.workers.worker > "$WORKER_LOG" 2>&1 &
+WORKER_PID=$!
+
 echo "Server starting (PID $SERVER_PID)..."
+echo "Worker starting (PID $WORKER_PID)..."
 
 # ---------------------------------------------------------------------------
 # Wait for /healthz.
@@ -132,25 +146,35 @@ api_call() {
   local data="${3:-}"
   local file="${4:-}"
 
-  python3 << PYEOF
+  # Pass values via env vars so JSON quotes in $data never reach Python source.
+  OPENDOC_DEMO_HTTP_METHOD="$method" \
+  OPENDOC_DEMO_HTTP_URL="$url" \
+  OPENDOC_DEMO_HTTP_DATA="$data" \
+  OPENDOC_DEMO_HTTP_FILE="$file" \
+  python3 << 'PYEOF'
 import httpx
-import json
+import os
 import sys
 
+method = os.environ["OPENDOC_DEMO_HTTP_METHOD"]
+url = os.environ["OPENDOC_DEMO_HTTP_URL"]
+data = os.environ.get("OPENDOC_DEMO_HTTP_DATA", "")
+file = os.environ.get("OPENDOC_DEMO_HTTP_FILE", "")
+
 try:
-    if "$method" == "GET":
-        r = httpx.get("$url", timeout=30)
-    elif "$method" == "POST":
-        if "$file":
-            with open("$file", "rb") as f:
-                files = {"file": ("$(basename "$file")", f, "application/pdf")}
-                r = httpx.post("$url", files=files, timeout=30)
-        elif "$data":
-            r = httpx.post("$url", content="$data", headers={"Content-Type": "application/json"}, timeout=30)
+    if method == "GET":
+        r = httpx.get(url, timeout=30)
+    elif method == "POST":
+        if file:
+            with open(file, "rb") as f:
+                files = {"file": (os.path.basename(file), f, "application/pdf")}
+                r = httpx.post(url, files=files, timeout=30)
+        elif data:
+            r = httpx.post(url, content=data, headers={"Content-Type": "application/json"}, timeout=30)
         else:
-            r = httpx.post("$url", timeout=30)
+            r = httpx.post(url, timeout=30)
     else:
-        print(f"Unsupported method: $method", file=sys.stderr)
+        print(f"Unsupported method: {method}", file=sys.stderr)
         sys.exit(1)
 
     print(r.text)
@@ -198,7 +222,10 @@ for i in $(seq 1 $MAX_POLL); do
     STATUS=$(echo "$STATUS_RESP" | python3 -c "import sys, json; print(json.load(sys.stdin).get('status', ''))" 2>/dev/null || echo "")
   fi
   echo "  [${i}s] status=$STATUS"
-  if [[ "$STATUS" == "completed" || "$STATUS" == "failed" ]]; then
+  # Terminal run statuses (see quality/checks.py + api/sse.py):
+  # succeeded | review_required | failed | cancelled.
+  if [[ "$STATUS" == "succeeded" || "$STATUS" == "review_required" \
+     || "$STATUS" == "failed" || "$STATUS" == "cancelled" ]]; then
     break
   fi
   if [[ "$i" -eq "$MAX_POLL" ]]; then
@@ -214,7 +241,14 @@ echo ""
 echo "--- Step 3: Processing result (snippet) ---"
 RESULT_RESP=$(api_call "GET" "${BASE_URL}/api/v1/runs/${RUN_ID}/result" 2>/dev/null || echo '{}')
 if command -v jq &>/dev/null; then
-  echo "$RESULT_RESP" | jq '{doc_type: .doc_type, page_count: .page_count, element_count: (.elements | length), text_preview: (.text[:200] // "")}' 2>/dev/null || echo "$RESULT_RESP" | head -c 500
+  # Canonical schema (schemas/document.py): meta under .document, elements per
+  # page under .pages[].elements, text lives on each element.
+  echo "$RESULT_RESP" | jq '{
+    source: .document.source_name,
+    page_count: .document.page_count,
+    element_count: ([.pages[].elements[]] | length),
+    text_preview: ([.pages[].elements[].text] | join(" ")[:200])
+  }' 2>/dev/null || echo "$RESULT_RESP" | head -c 500
 else
   echo "$RESULT_RESP" | head -c 500
 fi

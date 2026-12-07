@@ -1,4 +1,11 @@
-"""Tests for multi-tenant authorization (Master Plan §17.4)."""
+"""Tests for multi-tenant authorization (Master Plan §17.4).
+
+Single-key mode: when only OPENDOC_API_KEY is set (OPENDOC_API_KEYS empty or
+unset), that key alone is the whole registry and is accepted — the request is
+scoped via X-Workspace (default ``default`` / ``owner``).  When
+OPENDOC_API_KEYS is non-empty, every key (including the global one) must appear
+in the registry to be bound to a workspace/role.
+"""
 
 from __future__ import annotations
 
@@ -180,11 +187,30 @@ class TestResolveWorkspaceAuthOn:
         assert p.workspace == "ws_global"
         assert p.role == "viewer"
 
-    def test_global_key_without_registry_rejected(self, monkeypatch):
-        """The global key alone must not grant access: it has no workspace
-        binding, so it is rejected instead of falling back to X-Workspace."""
+    def test_single_key_without_registry_accepted(self, monkeypatch):
+        """OPENDOC_API_KEY alone is the whole registry: the key is valid and
+        X-Workspace scopes the request (single-key mode)."""
         monkeypatch.setenv("OPENDOC_API_KEY", "simple-key")
         monkeypatch.delenv("OPENDOC_API_KEYS", raising=False)
+        req = _make_request({"X-API-Key": "simple-key", "X-Workspace": "my-ws"})
+        p = resolve_workspace(req)
+        assert p.workspace == "my-ws"
+        assert p.role == "owner"
+        assert p.api_key == "simple-key"
+
+    def test_single_key_without_registry_defaults_workspace(self, monkeypatch):
+        """No X-Workspace header → default workspace, still owner."""
+        monkeypatch.setenv("OPENDOC_API_KEY", "simple-key")
+        monkeypatch.delenv("OPENDOC_API_KEYS", raising=False)
+        req = _make_request({"X-API-Key": "simple-key"})
+        p = resolve_workspace(req)
+        assert p.workspace == "default"
+        assert p.role == "owner"
+
+    def test_global_key_not_in_nonempty_registry_rejected(self, monkeypatch):
+        """When OPENDOC_API_KEYS is non-empty, the global key must appear in it."""
+        monkeypatch.setenv("OPENDOC_API_KEY", "simple-key")
+        monkeypatch.setenv("OPENDOC_API_KEYS", "other:ws_x:owner")
         req = _make_request({"X-API-Key": "simple-key", "X-Workspace": "my-ws"})
         with pytest.raises(HTTPException) as exc_info:
             resolve_workspace(req)
@@ -414,9 +440,21 @@ class TestRoutesUsePrincipalWorkspace:
         assert resp.status_code == 403
         assert "insufficient_permissions" in str(resp.json())
 
-    def test_global_key_without_registry_rejected_on_route(self, auth_client, monkeypatch):
-        """A global key with no registry binding is rejected at the route."""
+    def test_single_key_without_registry_allowed_on_route(self, auth_client, monkeypatch):
+        """Empty registry → single-key mode: the global key is accepted and
+        X-Workspace scopes the request (no 401)."""
         monkeypatch.setenv("OPENDOC_API_KEYS", "")
+
+        resp = auth_client.get(
+            "/api/v1/documents",
+            headers={"X-API-Key": "main", "X-Workspace": "any-tenant"},
+        )
+
+        assert resp.status_code == 200
+
+    def test_global_key_not_in_registry_rejected_on_route(self, auth_client, monkeypatch):
+        """Non-empty registry without the global key → 401 (registry enforced)."""
+        monkeypatch.setenv("OPENDOC_API_KEYS", "other-key:ws_x:owner")
         resp = auth_client.get(
             "/api/v1/documents",
             headers={"X-API-Key": "main", "X-Workspace": "any_tenant"},

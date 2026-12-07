@@ -289,7 +289,7 @@ def test_handle_payload_pipeline_failure_records_error(env, monkeypatch):
     status, error_code, _ = _run_status(run_id)
     # attempt was incremented to 1, max_attempts is 3, so status should be queued (retry)
     assert status == "queued"
-    assert error_code == "RUNTIMEERROR"
+    assert error_code == "INTERNAL_ERROR"
 
     snap = get_worker_metrics().snapshot()["counters"]
     assert snap["jobs_started"] == 1

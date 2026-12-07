@@ -174,7 +174,7 @@ def test_error_code_is_safe_and_bounded(isolated_env, monkeypatch):
     with get_session() as session:
         run = session.get(ProcessingRun, run_id)
         assert run.status == "failed"
-        assert run.error_code == "VERYLONGNAMEDEXCEPTION".upper()[:64]
+        assert run.error_code == "INTERNAL_ERROR"
         assert len(run.error_code) <= 64
         assert run.error_message_safe is not None
         assert len(run.error_message_safe) <= 500

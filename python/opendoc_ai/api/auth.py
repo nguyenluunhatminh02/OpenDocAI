@@ -91,8 +91,10 @@ class ApiKeyMiddleware(BaseHTTPMiddleware):
             # Auth is on: resolve the principal (key validation + workspace
             # binding) and populate request.state from it. The client
             # X-Workspace header is never trusted for authorization.
-            # resolve_workspace() rejects missing/unknown keys and a global
-            # key that is not bound in OPENDOC_API_KEYS with 401.
+            # resolve_workspace() rejects missing/unknown keys, and a global
+            # key that is not bound in a non-empty OPENDOC_API_KEYS registry,
+            # with 401.  When OPENDOC_API_KEYS is empty/unset the single
+            # OPENDOC_API_KEY is accepted as the whole registry.
             try:
                 principal = resolve_workspace(request)
             except HTTPException as exc:

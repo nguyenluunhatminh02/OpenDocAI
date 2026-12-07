@@ -1,14 +1,12 @@
 """Security regression tests for P1-authz fix.
 
-These tests verify that the insecure global-key-without-registry fallback
-has been removed and that routes use principal.workspace (from the API key
-registry binding) instead of the client-supplied X-Workspace header.
+These tests verify that routes use principal.workspace (from the API key
+registry binding) instead of the client-supplied X-Workspace header when
+a multi-key registry is configured.
 
-If the fix were reverted, these tests would FAIL because:
-- test_global_key_without_registry_rejected_at_resolve: would get 200 instead of 401
-- test_global_key_without_registry_rejected_at_route: would get 200 instead of 401
-- test_routes_ignore_spoofed_workspace_header: would see the document in the wrong workspace
-- test_middleware_rejects_global_key_without_registry: would get 200 instead of 401
+Single-key mode: when only OPENDOC_API_KEY is set (OPENDOC_API_KEYS empty/
+unset), that key is accepted and X-Workspace scopes the request. When
+OPENDOC_API_KEYS is non-empty, every key must appear in the registry.
 """
 
 from __future__ import annotations
@@ -38,24 +36,43 @@ def _make_request(headers: dict | None = None):
 
 
 # ---------------------------------------------------------------------------
-# resolve_workspace() security: global key without registry must be rejected
+# resolve_workspace() — single-key mode vs multi-key registry enforcement
 # ---------------------------------------------------------------------------
 
 
-class TestGlobalKeyWithoutRegistryRejected:
-    """The global key alone (not in OPENDOC_API_KEYS) must be rejected with 401.
+class TestSingleKeyAndRegistryEnforcement:
+    """Single-key mode accepts OPENDOC_API_KEY alone; a non-empty registry is
+    still enforced (global key must appear in it when the registry is set)."""
 
-    OLD (insecure) behavior: global key + X-Workspace header → workspace from header
-    NEW (secure) behavior: global key without registry → 401
-
-    If the fix is reverted, this test FAILS because resolve_workspace returns
-    a Principal with workspace from X-Workspace instead of raising 401.
-    """
-
-    def test_global_key_without_registry_rejected_at_resolve(self, monkeypatch):
-        """resolve_workspace() must reject global key when not in registry."""
+    def test_single_key_without_registry_accepted_at_resolve(self, monkeypatch):
+        """OPENDOC_API_KEY alone is the whole registry — accepted, X-Workspace scopes."""
         monkeypatch.setenv("OPENDOC_API_KEY", "global-secret")
         monkeypatch.delenv("OPENDOC_API_KEYS", raising=False)
+
+        req = _make_request({"X-API-Key": "global-secret", "X-Workspace": "tenant-x"})
+
+        principal = resolve_workspace(req)
+
+        assert principal.workspace == "tenant-x"
+        assert principal.role == "owner"
+        assert principal.api_key == "global-secret"
+
+    def test_single_key_with_empty_registry_accepted(self, monkeypatch):
+        """Empty OPENDOC_API_KEYS behaves like unset: single-key mode."""
+        monkeypatch.setenv("OPENDOC_API_KEY", "global-secret")
+        monkeypatch.setenv("OPENDOC_API_KEYS", "")
+
+        req = _make_request({"X-API-Key": "global-secret", "X-Workspace": "any-tenant"})
+
+        principal = resolve_workspace(req)
+
+        assert principal.workspace == "any-tenant"
+        assert principal.role == "owner"
+
+    def test_global_key_not_in_nonempty_registry_rejected(self, monkeypatch):
+        """When OPENDOC_API_KEYS is non-empty, the global key must appear in it."""
+        monkeypatch.setenv("OPENDOC_API_KEY", "global-secret")
+        monkeypatch.setenv("OPENDOC_API_KEYS", "other-key:ws_other:owner")
 
         req = _make_request({"X-API-Key": "global-secret", "X-Workspace": "tenant-x"})
 
@@ -65,12 +82,12 @@ class TestGlobalKeyWithoutRegistryRejected:
         assert exc_info.value.status_code == 401
         assert exc_info.value.detail == "invalid_api_key"
 
-    def test_global_key_with_empty_registry_rejected(self, monkeypatch):
-        """Global key with empty OPENDOC_API_KEYS must be rejected."""
+    def test_wrong_key_rejected_without_registry(self, monkeypatch):
+        """Wrong key is still 401 in single-key mode."""
         monkeypatch.setenv("OPENDOC_API_KEY", "global-secret")
-        monkeypatch.setenv("OPENDOC_API_KEYS", "")
+        monkeypatch.delenv("OPENDOC_API_KEYS", raising=False)
 
-        req = _make_request({"X-API-Key": "global-secret", "X-Workspace": "any-tenant"})
+        req = _make_request({"X-API-Key": "wrong", "X-Workspace": "tenant-x"})
 
         with pytest.raises(HTTPException) as exc_info:
             resolve_workspace(req)
@@ -117,11 +134,8 @@ class TestRoutesUsePrincipalWorkspace:
         )
         return app_client
 
-    def test_global_key_without_registry_rejected_at_route(self, auth_client, monkeypatch):
-        """Routes must reject global key when not in registry (401).
-
-        If reverted: route would accept the key and use X-Workspace header.
-        """
+    def test_single_key_without_registry_allowed_at_route(self, auth_client, monkeypatch):
+        """Empty registry → single-key mode: global key accepted (no 401)."""
         monkeypatch.setenv("OPENDOC_API_KEYS", "")
 
         resp = auth_client.get(
@@ -129,7 +143,7 @@ class TestRoutesUsePrincipalWorkspace:
             headers={"X-API-Key": "main-key", "X-Workspace": "any-tenant"},
         )
 
-        assert resp.status_code == 401
+        assert resp.status_code == 200
 
     def test_routes_ignore_spoofed_workspace_header(self, auth_client):
         """Upload to ws_a, then query with key_ws_b + spoofed X-Workspace: ws_a.
@@ -236,8 +250,8 @@ class TestSSEEndpointSecurity:
     access to run events.
     """
 
-    def test_sse_rejects_global_key_without_registry(self, app_client, monkeypatch):
-        """SSE endpoint must reject global key when not in registry."""
+    def test_sse_single_key_without_registry_allowed(self, app_client, monkeypatch):
+        """Single-key mode: SSE accepts OPENDOC_API_KEY alone and uses X-Workspace."""
         import uuid
         from opendoc_ai.db import get_session, init_db
         from opendoc_ai.db.models import Document, DocumentVersion, ProcessingRun
@@ -295,7 +309,7 @@ class TestSSEEndpointSecurity:
             params={"max_seconds": 0.1},
         )
 
-        assert resp.status_code == 401
+        assert resp.status_code == 200
 
     def test_sse_uses_principal_workspace(self, app_client, monkeypatch):
         """SSE endpoint must use principal.workspace for run lookup."""

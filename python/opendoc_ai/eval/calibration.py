@@ -261,7 +261,9 @@ def calibrate_platt(
     * a small ridge on ``a`` keeps the fit finite when the data is separable
       or a class is missing;
     * when only one outcome class is present, targets are smoothed following
-      Platt's ``(N+ + 1) / (N+ + 2)`` rule so the MLE does not diverge.
+      Platt's rules — ``(N+ + 1) / (N+ + 2)`` for the positive class and
+      ``1 / (N- + 2)`` for the negative class — so the MLE does not diverge
+      and an all-failure set still maps toward 0.
 
     Args:
         confidences: Raw confidence values, each in [0, 1].
@@ -283,8 +285,12 @@ def calibrate_platt(
     if positives == 0.0 or negatives == 0.0:
         n_pos = int(round(positives))
         n_neg = len(targets) - n_pos
+        # Positive class: Platt's (N+ + 1) / (N+ + 2) rule.
         pos_target = (n_pos + 1) / (n_pos + 2) if n_pos > 0 else 1.0 / 2.0
-        neg_target = (n_neg + 1) / (n_neg + 2) if n_neg > 0 else 1.0 / 2.0
+        # Negative class: Platt's ORIGINAL rule is 1 / (N- + 2) — NOT
+        # (N- + 1) / (N- + 2), which would push an all-failure set toward
+        # ~0.83 instead of toward 0.
+        neg_target = 1.0 / (n_neg + 2) if n_neg > 0 else 1.0 / 2.0
         targets = [
             pos_target if y >= 0.5 else neg_target for y in targets
         ]
