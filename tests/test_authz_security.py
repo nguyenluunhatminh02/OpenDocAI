@@ -45,7 +45,8 @@ class TestSingleKeyAndRegistryEnforcement:
     still enforced (global key must appear in it when the registry is set)."""
 
     def test_single_key_without_registry_accepted_at_resolve(self, monkeypatch):
-        """OPENDOC_API_KEY alone is the whole registry — accepted, X-Workspace scopes."""
+        """OPENDOC_API_KEY alone is accepted; X-Workspace is IGNORED (fixed
+        server-side workspace) so a spoofed header cannot change tenant scope."""
         monkeypatch.setenv("OPENDOC_API_KEY", "global-secret")
         monkeypatch.delenv("OPENDOC_API_KEYS", raising=False)
 
@@ -53,12 +54,13 @@ class TestSingleKeyAndRegistryEnforcement:
 
         principal = resolve_workspace(req)
 
-        assert principal.workspace == "tenant-x"
+        assert principal.workspace == "default"
         assert principal.role == "owner"
         assert principal.api_key == "global-secret"
 
     def test_single_key_with_empty_registry_accepted(self, monkeypatch):
-        """Empty OPENDOC_API_KEYS behaves like unset: single-key mode."""
+        """Empty OPENDOC_API_KEYS behaves like unset: single-key mode with
+        fixed workspace binding (X-Workspace still ignored)."""
         monkeypatch.setenv("OPENDOC_API_KEY", "global-secret")
         monkeypatch.setenv("OPENDOC_API_KEYS", "")
 
@@ -66,7 +68,7 @@ class TestSingleKeyAndRegistryEnforcement:
 
         principal = resolve_workspace(req)
 
-        assert principal.workspace == "any-tenant"
+        assert principal.workspace == "default"
         assert principal.role == "owner"
 
     def test_global_key_not_in_nonempty_registry_rejected(self, monkeypatch):
@@ -251,7 +253,8 @@ class TestSSEEndpointSecurity:
     """
 
     def test_sse_single_key_without_registry_allowed(self, app_client, monkeypatch):
-        """Single-key mode: SSE accepts OPENDOC_API_KEY alone and uses X-Workspace."""
+        """Single-key mode: SSE accepts OPENDOC_API_KEY alone; X-Workspace is
+        ignored so the run must live in the fixed server-side workspace."""
         import uuid
         from opendoc_ai.db import get_session, init_db
         from opendoc_ai.db.models import Document, DocumentVersion, ProcessingRun
@@ -262,7 +265,8 @@ class TestSSEEndpointSecurity:
 
         init_db()
         with get_session() as session:
-            ws = ensure_workspace(session, "ws_test")
+            # Single-key mode binds to workspace "default" (header ignored).
+            ws = ensure_workspace(session, "default")
             doc_id = f"doc_{uuid.uuid4().hex[:12]}"
             version_id = f"dv_{uuid.uuid4().hex[:12]}"
             run_id = f"run_{uuid.uuid4().hex[:12]}"

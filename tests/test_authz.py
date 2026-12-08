@@ -188,13 +188,13 @@ class TestResolveWorkspaceAuthOn:
         assert p.role == "viewer"
 
     def test_single_key_without_registry_accepted(self, monkeypatch):
-        """OPENDOC_API_KEY alone is the whole registry: the key is valid and
-        X-Workspace scopes the request (single-key mode)."""
+        """OPENDOC_API_KEY alone is the whole registry: the key is valid but
+        X-Workspace is IGNORED (fixed server-side workspace, no spoofing)."""
         monkeypatch.setenv("OPENDOC_API_KEY", "simple-key")
         monkeypatch.delenv("OPENDOC_API_KEYS", raising=False)
         req = _make_request({"X-API-Key": "simple-key", "X-Workspace": "my-ws"})
         p = resolve_workspace(req)
-        assert p.workspace == "my-ws"
+        assert p.workspace == "default"
         assert p.role == "owner"
         assert p.api_key == "simple-key"
 
@@ -441,8 +441,8 @@ class TestRoutesUsePrincipalWorkspace:
         assert "insufficient_permissions" in str(resp.json())
 
     def test_single_key_without_registry_allowed_on_route(self, auth_client, monkeypatch):
-        """Empty registry → single-key mode: the global key is accepted and
-        X-Workspace scopes the request (no 401)."""
+        """Empty registry → single-key mode: the global key is accepted (no 401)
+        and X-Workspace is ignored (fixed workspace)."""
         monkeypatch.setenv("OPENDOC_API_KEYS", "")
 
         resp = auth_client.get(

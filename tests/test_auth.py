@@ -124,8 +124,8 @@ def test_middleware_correct_key_returns_200(client_mw, monkeypatch):
 
 
 def test_middleware_single_key_without_registry_allowed(client_mw, monkeypatch):
-    """Middleware: OPENDOC_API_KEY alone is the whole registry — accepted,
-    and X-Workspace scopes the request (single-key mode)."""
+    """Middleware: OPENDOC_API_KEY alone is accepted, but X-Workspace is
+    IGNORED (fixed server-side workspace) so tenants cannot be spoofed."""
     monkeypatch.setenv("OPENDOC_API_KEY", "mw-secret")
     monkeypatch.delenv("OPENDOC_API_KEYS", raising=False)
     response = client_mw.get(
@@ -133,7 +133,7 @@ def test_middleware_single_key_without_registry_allowed(client_mw, monkeypatch):
         headers={"X-API-Key": "mw-secret", "X-Workspace": "any_tenant"},
     )
     assert response.status_code == 200
-    assert response.json()["workspace"] == "any_tenant"
+    assert response.json()["workspace"] == "default"
 
 
 def test_middleware_global_key_not_in_registry_returns_401(client_mw, monkeypatch):

@@ -14,9 +14,12 @@ environment variable:
 Each entry is ``<api_key>:<workspace_name>:<role>``.
 
 Single-key mode: when only ``OPENDOC_API_KEY`` is set (``OPENDOC_API_KEYS``
-empty/unset), that key alone is the whole registry — it is accepted and the
-request is scoped via ``X-Workspace`` (default ``default`` / ``owner``).  The
-multi-key registry is enforced only when ``OPENDOC_API_KEYS`` is non-empty.
+empty/unset), that key alone is the whole registry.  The request is bound to
+the fixed server-side workspace ``default`` (role ``owner``) — the
+``X-Workspace`` header is IGNORED while authentication is enabled so a client
+cannot spoof tenant scope.  True multi-tenant use requires ``OPENDOC_API_KEYS``
+bindings.  When authentication is disabled (``OPENDOC_API_KEY`` unset) the
+``X-Workspace`` header is honored for local/self-host convenience.
 """
 
 from __future__ import annotations
@@ -104,11 +107,14 @@ def resolve_workspace(request: Request) -> Principal:
                 return Principal(workspace=ws, role=role, api_key=provided_key)
             raise HTTPException(status_code=401, detail="invalid_api_key")
         else:
-            # No registry configured: the single key is valid (it IS the registry).
-            # Honor X-Workspace header (like dev mode) with default fallback.
-            header_ws = (request.headers.get(_WORKSPACE_HEADER) or "").strip()
-            workspace = header_ws or _DEFAULT_WORKSPACE
-            return Principal(workspace=workspace, role=_DEFAULT_ROLE, api_key=provided_key)
+            # Single-key mode: fixed server-side binding. NEVER trust the
+            # client X-Workspace header while auth is enabled (spoofable
+            # tenant isolation bypass). Multi-tenant requires OPENDOC_API_KEYS.
+            return Principal(
+                workspace=_DEFAULT_WORKSPACE,
+                role=_DEFAULT_ROLE,
+                api_key=provided_key,
+            )
 
     if provided_key in key_registry:
         ws, role = key_registry[provided_key]
